@@ -34,9 +34,9 @@ spec:
     schema:
       description: 'AWSRootKey is an L1 root-key binding to an AWS KMS key, reached with the
 
-        customer''s IAM access key. Referenced from DomainKey.spec.primaryRootKeyRef
+        customer''s IAM access key or OIDC token. Referenced from
 
-        or fallbackRootKeyRefs.'
+        DomainKey.spec.primaryRootKeyRef or fallbackRootKeyRefs.'
       properties:
         apiVersion:
           description: 'APIVersion defines the versioned schema of this representation of an object.
@@ -101,16 +101,60 @@ spec:
                   - secretRef
                   type: object
                 method:
-                  description: Method is the authentication method. AccessKey is the only one.
+                  description: Method is the authentication method.
                   enum:
                   - AccessKey
+                  - WebIdentity
                   type: string
+                webIdentity:
+                  description: WebIdentity is set when Method is WebIdentity.
+                  properties:
+                    audience:
+                      description: Audience is sent with the token request.
+                      type: string
+                    roleArn:
+                      description: RoleARN is the ARN of the IAM role the OIDC token is exchanged for.
+                      minLength: 1
+                      type: string
+                    scope:
+                      description: Scope is sent with the token request.
+                      type: string
+                    secretRef:
+                      description: 'SecretRef points at the Secret awsrootkey-<metadata.name>, in the same
+
+                        namespace, with the entries clientId and clientSecret. The Secret is
+
+                        created after this resource and carries an ownerReference to it.'
+                      properties:
+                        name:
+                          description: Name of the Secret.
+                          minLength: 1
+                          type: string
+                        namespace:
+                          description: Namespace the Secret lives in.
+                          minLength: 1
+                          type: string
+                      required:
+                      - name
+                      - namespace
+                      type: object
+                    tokenEndpoint:
+                      description: TokenEndpoint is the https URL where the identity provider issues tokens.
+                      pattern: ^https://
+                      type: string
+                  required:
+                  - roleArn
+                  - secretRef
+                  - tokenEndpoint
+                  type: object
               required:
               - method
               type: object
               x-kubernetes-validations:
               - message: accessKey is required when method is AccessKey
                 rule: self.method != 'AccessKey' || has(self.accessKey)
+              - message: webIdentity is required when method is WebIdentity
+                rule: self.method != 'WebIdentity' || has(self.webIdentity)
             endpointUrl:
               description: EndpointURL optionally pins the AWS KMS endpoint (e.g. for VPC endpoints).
               type: string

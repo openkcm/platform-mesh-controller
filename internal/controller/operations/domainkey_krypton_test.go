@@ -139,9 +139,41 @@ func (b *kryptonLikeBackend) ActivateKey(_ context.Context, id string) (*openkcm
 	}, nil
 }
 
+const (
+	testOIDCClientID     = "openkcm-client"
+	testOIDCClientSecret = "client-secret-value"
+)
+
 func newRootKeyWithCredentials() *operationsv1alpha1.AWSRootKey {
 	GinkgoHelper()
 	rk := newRootKey()
+	createCredentialsSecret(rk, map[string][]byte{
+		"accessKeyId":     []byte("AKIAEXAMPLE"),
+		"secretAccessKey": []byte("secret-value"),
+	})
+	return rk
+}
+
+func newWebIdentityRootKey(secretData map[string][]byte) *operationsv1alpha1.AWSRootKey {
+	GinkgoHelper()
+	rk := newRootKey()
+	rk.Spec.Auth = &operationsv1alpha1.AWSAuth{
+		Method: operationsv1alpha1.AWSAuthMethodWebIdentity,
+		WebIdentity: &operationsv1alpha1.AWSWebIdentityAuth{
+			RoleARN:       "arn:aws:iam::111122223333:role/openkcm-root-key",
+			TokenEndpoint: "https://login.example.com/oauth2/token",
+			Scope:         "kms",
+			Audience:      "sts.amazonaws.com",
+			SecretRef:     rk.Spec.Auth.AccessKey.SecretRef,
+		},
+	}
+	Expect(k8sClient.Update(ctx, rk)).To(Succeed())
+	createCredentialsSecret(rk, secretData)
+	return rk
+}
+
+func createCredentialsSecret(rk *operationsv1alpha1.AWSRootKey, data map[string][]byte) {
+	GinkgoHelper()
 	secret := &corev1.Secret{}
 	secret.Name = "awsrootkey-" + rk.Name
 	secret.Namespace = rk.Namespace
@@ -152,12 +184,8 @@ func newRootKeyWithCredentials() *operationsv1alpha1.AWSRootKey {
 		Name:       rk.Name,
 		UID:        rk.UID,
 	}}
-	secret.Data = map[string][]byte{
-		"accessKeyId":     []byte("AKIAEXAMPLE"),
-		"secretAccessKey": []byte("secret-value"),
-	}
+	secret.Data = data
 	Expect(k8sClient.Create(ctx, secret)).To(Succeed())
-	return rk
 }
 
 func condition(dk *operationsv1alpha1.DomainKey, conditionType string) *metav1.Condition {
@@ -214,6 +242,41 @@ var _ = Describe("DomainKeyReconciler linking through a backend that reports no 
 		Expect(ready).NotTo(BeNil())
 		Expect(ready.Status).To(Equal(metav1.ConditionFalse))
 		Expect(ready.Reason).To(Equal("AwaitingRootKeyActivation"))
+	})
+
+	It("does not link an OIDC root key yet", func() {
+		// given
+		root := newWebIdentityRootKey(map[string][]byte{
+			"clientId":     []byte(testOIDCClientID),
+			"clientSecret": []byte(testOIDCClientSecret),
+		})
+		dk := newDomainKey(root.Name)
+
+		// when
+		drive(reconciler, dk, 8)
+
+		// then
+		Expect(backend.providerCalls).To(BeEmpty())
+		ready := condition(reloadDomainKey(dk.Name), operations.ReadyType)
+		Expect(ready).NotTo(BeNil())
+		Expect(ready.Reason).To(Equal("ProviderUnsupported"))
+		Expect(ready.Message).To(ContainSubstring("WebIdentity method is not supported yet"))
+	})
+
+	It("does not bind an OIDC root key whose Secret has no client secret", func() {
+		// given
+		root := newWebIdentityRootKey(map[string][]byte{"clientId": []byte(testOIDCClientID)})
+		dk := newDomainKey(root.Name)
+
+		// when
+		drive(reconciler, dk, 8)
+
+		// then
+		Expect(backend.providerCalls).To(BeEmpty())
+		ready := condition(reloadDomainKey(dk.Name), operations.ReadyType)
+		Expect(ready).NotTo(BeNil())
+		Expect(ready.Reason).To(Equal("CredentialsInvalid"))
+		Expect(ready.Message).To(ContainSubstring("has no clientSecret"))
 	})
 
 	It("activates the L2 once the L1 is active, and never binds the provider again", func() {
