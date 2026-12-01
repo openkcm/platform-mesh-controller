@@ -59,17 +59,8 @@ type AWSAuth struct {
 }
 
 // AWSRootKeySpec defines the desired state of AWSRootKey.
-// +kubebuilder:validation:XValidation:rule="!self.configured || (self.tenantNameRef.size() > 0 && (has(self.region) && self.region.size() > 0) && (has(self.keyUri) && self.keyUri.size() > 0) && has(self.auth))",message="A configured root key requires tenantNameRef, region, keyUri and auth"
+// +kubebuilder:validation:XValidation:rule="self.tenantNameRef.size() > 0 && (has(self.region) && self.region.size() > 0) && (has(self.keyUri) && self.keyUri.size() > 0) && has(self.auth)",message="A root key requires tenantNameRef, region, keyUri and auth"
 type AWSRootKeySpec struct {
-	// Configured is false for an empty provider slot. Legacy resources default to true.
-	// +optional
-	// +kubebuilder:default=true
-	Configured *bool `json:"configured,omitempty"`
-	// ResetRequest identifies an operator reset requested by the role holder.
-	// +optional
-	// +kubebuilder:validation:MaxLength=128
-	ResetRequest string `json:"resetRequest,omitempty"`
-
 	// TenantNameRef is the account-name of the owning Tenant (sibling in
 	// the same workspace). Advisory; the reconciler derives the canonical
 	// tenant identity from the workspace path (showroom#203).
@@ -87,8 +78,7 @@ type AWSRootKeySpec struct {
 	EndpointURL string `json:"endpointUrl,omitempty"`
 
 	// Auth is how Krypton authenticates to the customer's AWS account. It is
-	// required while the root key is configured (see the validation on the
-	// spec) and empty only for an empty provider slot.
+	// required by the validation on the spec.
 	// +optional
 	Auth *AWSAuth `json:"auth,omitempty"`
 
@@ -103,18 +93,6 @@ type AWSRootKeySpec struct {
 
 // AWSRootKeyStatus defines the observed state of AWSRootKey.
 type AWSRootKeyStatus struct {
-	// RegistrationID identifies the durable backend registration and cancellation fence.
-	// +optional
-	RegistrationID string `json:"registrationId,omitempty"`
-
-	// SlotState is the state of the provider slot.
-	// +optional
-	// +kubebuilder:validation:Enum=Unconfigured;Configuring;Configured;Resetting;ResetFailed
-	SlotState string `json:"slotState,omitempty"`
-	// LastResetRequest identifies the most recent completed reset.
-	// +optional
-	LastResetRequest string `json:"lastResetRequest,omitempty"`
-
 	// ObservedGeneration is the last observed generation.
 	// +optional
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
