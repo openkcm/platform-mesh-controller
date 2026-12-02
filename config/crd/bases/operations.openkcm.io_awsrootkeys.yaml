@@ -142,6 +142,9 @@ spec:
                     - secretRef
                     - tokenEndpoint
                     type: object
+                    x-kubernetes-validations:
+                    - message: scope and audience cannot both be set
+                      rule: '!has(self.scope) || !has(self.audience)'
                 required:
                 - method
                 type: object

@@ -162,7 +162,6 @@ func newWebIdentityRootKey(secretData map[string][]byte) *operationsv1alpha1.AWS
 		WebIdentity: &operationsv1alpha1.AWSWebIdentityAuth{
 			RoleARN:       "arn:aws:iam::111122223333:role/openkcm-root-key",
 			TokenEndpoint: "https://login.example.com/oauth2/token",
-			Scope:         "kms",
 			Audience:      "sts.amazonaws.com",
 			SecretRef:     rk.Spec.Auth.AccessKey.SecretRef,
 		},

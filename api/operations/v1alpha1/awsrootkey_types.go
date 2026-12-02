@@ -52,6 +52,7 @@ type AWSAccessKeyAuth struct {
 
 // AWSWebIdentityAuth holds what the WebIdentity method needs besides the
 // client credentials, which live in the Secret that SecretRef names.
+// +kubebuilder:validation:XValidation:rule="!has(self.scope) || !has(self.audience)",message="scope and audience cannot both be set"
 type AWSWebIdentityAuth struct {
 	// RoleARN is the ARN of the IAM role the OIDC token is exchanged for.
 	// +required
