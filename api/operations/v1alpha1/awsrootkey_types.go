@@ -23,12 +23,16 @@ import (
 )
 
 // AWSAuthMethod names how Krypton authenticates to the customer's AWS account.
-// +kubebuilder:validation:Enum=AccessKey
+// +kubebuilder:validation:Enum=AccessKey;WebIdentity
 type AWSAuthMethod string
 
 // AWSAuthMethodAccessKey is a long-lived access key (ID and secret) of an IAM
 // user that may only assume AWSAccessKeyAuth.RoleARN.
 const AWSAuthMethodAccessKey AWSAuthMethod = "AccessKey"
+
+// AWSAuthMethodWebIdentity is an OIDC token from the customer's identity
+// provider, exchanged for AWSWebIdentityAuth.RoleARN.
+const AWSAuthMethodWebIdentity AWSAuthMethod = "WebIdentity"
 
 // AWSAccessKeyAuth holds what the AccessKey method needs besides the key
 // itself. The access key ID and the secret access key are never part of the
@@ -46,30 +50,50 @@ type AWSAccessKeyAuth struct {
 	SecretRef shared.SecretReference `json:"secretRef"`
 }
 
+// AWSWebIdentityAuth holds what the WebIdentity method needs besides the
+// client credentials, which live in the Secret that SecretRef names.
+// +kubebuilder:validation:XValidation:rule="!has(self.scope) || !has(self.audience)",message="scope and audience cannot both be set"
+type AWSWebIdentityAuth struct {
+	// RoleARN is the ARN of the IAM role the OIDC token is exchanged for.
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	RoleARN string `json:"roleArn"`
+	// TokenEndpoint is the https URL where the identity provider issues tokens.
+	// +required
+	// +kubebuilder:validation:Pattern=`^https://`
+	TokenEndpoint string `json:"tokenEndpoint"`
+	// Scope is sent with the token request.
+	// +optional
+	Scope string `json:"scope,omitempty"`
+	// Audience is sent with the token request.
+	// +optional
+	Audience string `json:"audience,omitempty"`
+	// SecretRef points at the Secret awsrootkey-<metadata.name>, in the same
+	// namespace, with the entries clientId and clientSecret. The Secret is
+	// created after this resource and carries an ownerReference to it.
+	// +required
+	SecretRef shared.SecretReference `json:"secretRef"`
+}
+
 // AWSAuth selects the authentication method and carries the block of that
 // method.
 // +kubebuilder:validation:XValidation:rule="self.method != 'AccessKey' || has(self.accessKey)",message="accessKey is required when method is AccessKey"
+// +kubebuilder:validation:XValidation:rule="self.method != 'WebIdentity' || has(self.webIdentity)",message="webIdentity is required when method is WebIdentity"
 type AWSAuth struct {
-	// Method is the authentication method. AccessKey is the only one.
+	// Method is the authentication method.
 	// +required
 	Method AWSAuthMethod `json:"method"`
 	// AccessKey is set when Method is AccessKey.
 	// +optional
 	AccessKey *AWSAccessKeyAuth `json:"accessKey,omitempty"`
+	// WebIdentity is set when Method is WebIdentity.
+	// +optional
+	WebIdentity *AWSWebIdentityAuth `json:"webIdentity,omitempty"`
 }
 
 // AWSRootKeySpec defines the desired state of AWSRootKey.
-// +kubebuilder:validation:XValidation:rule="!self.configured || (self.tenantNameRef.size() > 0 && (has(self.region) && self.region.size() > 0) && (has(self.keyUri) && self.keyUri.size() > 0) && has(self.auth))",message="A configured root key requires tenantNameRef, region, keyUri and auth"
+// +kubebuilder:validation:XValidation:rule="self.tenantNameRef.size() > 0 && (has(self.region) && self.region.size() > 0) && (has(self.keyUri) && self.keyUri.size() > 0) && has(self.auth)",message="A root key requires tenantNameRef, region, keyUri and auth"
 type AWSRootKeySpec struct {
-	// Configured is false for an empty provider slot. Legacy resources default to true.
-	// +optional
-	// +kubebuilder:default=true
-	Configured *bool `json:"configured,omitempty"`
-	// ResetRequest identifies an operator reset requested by the role holder.
-	// +optional
-	// +kubebuilder:validation:MaxLength=128
-	ResetRequest string `json:"resetRequest,omitempty"`
-
 	// TenantNameRef is the account-name of the owning Tenant (sibling in
 	// the same workspace). Advisory; the reconciler derives the canonical
 	// tenant identity from the workspace path (showroom#203).
@@ -87,8 +111,7 @@ type AWSRootKeySpec struct {
 	EndpointURL string `json:"endpointUrl,omitempty"`
 
 	// Auth is how Krypton authenticates to the customer's AWS account. It is
-	// required while the root key is configured (see the validation on the
-	// spec) and empty only for an empty provider slot.
+	// required by the validation on the spec.
 	// +optional
 	Auth *AWSAuth `json:"auth,omitempty"`
 
@@ -103,18 +126,6 @@ type AWSRootKeySpec struct {
 
 // AWSRootKeyStatus defines the observed state of AWSRootKey.
 type AWSRootKeyStatus struct {
-	// RegistrationID identifies the durable backend registration and cancellation fence.
-	// +optional
-	RegistrationID string `json:"registrationId,omitempty"`
-
-	// SlotState is the state of the provider slot.
-	// +optional
-	// +kubebuilder:validation:Enum=Unconfigured;Configuring;Configured;Resetting;ResetFailed
-	SlotState string `json:"slotState,omitempty"`
-	// LastResetRequest identifies the most recent completed reset.
-	// +optional
-	LastResetRequest string `json:"lastResetRequest,omitempty"`
-
 	// ObservedGeneration is the last observed generation.
 	// +optional
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
@@ -143,8 +154,8 @@ type AWSRootKeyStatus struct {
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 
 // AWSRootKey is an L1 root-key binding to an AWS KMS key, reached with the
-// customer's IAM access key. Referenced from DomainKey.spec.primaryRootKeyRef
-// or fallbackRootKeyRefs.
+// customer's IAM access key or OIDC token. Referenced from
+// DomainKey.spec.primaryRootKeyRef or fallbackRootKeyRefs.
 type AWSRootKey struct {
 	metav1.TypeMeta `json:",inline"`
 

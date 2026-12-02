@@ -21,6 +21,11 @@ const (
 	AWSConfigRegion        = "region"
 	AWSConfigKeyARN        = "keyArn"
 	AWSConfigRoleARN       = "roleArn"
+	AWSConfigTokenEndpoint = "tokenEndpoint"
+	AWSConfigScope         = "scope"
+	AWSConfigAudience      = "audience"
 	AWSAuthAccessKeyID     = "accessKeyId"
 	AWSAuthSecretAccessKey = "secretAccessKey"
+	AWSAuthClientID        = "clientId"
+	AWSAuthClientSecret    = "clientSecret"
 )

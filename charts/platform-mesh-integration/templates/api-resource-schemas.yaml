@@ -34,9 +34,9 @@ spec:
     schema:
       description: 'AWSRootKey is an L1 root-key binding to an AWS KMS key, reached with the
 
-        customer''s IAM access key. Referenced from DomainKey.spec.primaryRootKeyRef
+        customer''s IAM access key or OIDC token. Referenced from
 
-        or fallbackRootKeyRefs.'
+        DomainKey.spec.primaryRootKeyRef or fallbackRootKeyRefs.'
       properties:
         apiVersion:
           description: 'APIVersion defines the versioned schema of this representation of an object.
@@ -66,9 +66,7 @@ spec:
             auth:
               description: 'Auth is how Krypton authenticates to the customer''s AWS account. It is
 
-                required while the root key is configured (see the validation on the
-
-                spec) and empty only for an empty provider slot.'
+                required by the validation on the spec.'
               properties:
                 accessKey:
                   description: AccessKey is set when Method is AccessKey.
@@ -103,20 +101,63 @@ spec:
                   - secretRef
                   type: object
                 method:
-                  description: Method is the authentication method. AccessKey is the only one.
+                  description: Method is the authentication method.
                   enum:
                   - AccessKey
+                  - WebIdentity
                   type: string
+                webIdentity:
+                  description: WebIdentity is set when Method is WebIdentity.
+                  properties:
+                    audience:
+                      description: Audience is sent with the token request.
+                      type: string
+                    roleArn:
+                      description: RoleARN is the ARN of the IAM role the OIDC token is exchanged for.
+                      minLength: 1
+                      type: string
+                    scope:
+                      description: Scope is sent with the token request.
+                      type: string
+                    secretRef:
+                      description: 'SecretRef points at the Secret awsrootkey-<metadata.name>, in the same
+
+                        namespace, with the entries clientId and clientSecret. The Secret is
+
+                        created after this resource and carries an ownerReference to it.'
+                      properties:
+                        name:
+                          description: Name of the Secret.
+                          minLength: 1
+                          type: string
+                        namespace:
+                          description: Namespace the Secret lives in.
+                          minLength: 1
+                          type: string
+                      required:
+                      - name
+                      - namespace
+                      type: object
+                    tokenEndpoint:
+                      description: TokenEndpoint is the https URL where the identity provider issues tokens.
+                      pattern: ^https://
+                      type: string
+                  required:
+                  - roleArn
+                  - secretRef
+                  - tokenEndpoint
+                  type: object
+                  x-kubernetes-validations:
+                  - message: scope and audience cannot both be set
+                    rule: '!has(self.scope) || !has(self.audience)'
               required:
               - method
               type: object
               x-kubernetes-validations:
               - message: accessKey is required when method is AccessKey
                 rule: self.method != 'AccessKey' || has(self.accessKey)
-            configured:
-              default: true
-              description: Configured is false for an empty provider slot. Legacy resources default to true.
-              type: boolean
+              - message: webIdentity is required when method is WebIdentity
+                rule: self.method != 'WebIdentity' || has(self.webIdentity)
             endpointUrl:
               description: EndpointURL optionally pins the AWS KMS endpoint (e.g. for VPC endpoints).
               type: string
@@ -139,10 +180,6 @@ spec:
             region:
               description: Region is the AWS region hosting the KMS key.
               type: string
-            resetRequest:
-              description: ResetRequest identifies an operator reset requested by the role holder.
-              maxLength: 128
-              type: string
             tenantNameRef:
               description: 'TenantNameRef is the account-name of the owning Tenant (sibling in
 
@@ -154,8 +191,8 @@ spec:
           - tenantNameRef
           type: object
           x-kubernetes-validations:
-          - message: A configured root key requires tenantNameRef, region, keyUri and auth
-            rule: '!self.configured || (self.tenantNameRef.size() > 0 && (has(self.region) && self.region.size() > 0) && (has(self.keyUri) && self.keyUri.size() > 0) && has(self.auth))'
+          - message: A root key requires tenantNameRef, region, keyUri and auth
+            rule: self.tenantNameRef.size() > 0 && (has(self.region) && self.region.size() > 0) && (has(self.keyUri) && self.keyUri.size() > 0) && has(self.auth)
         status:
           description: status defines the observed state of AWSRootKey
           properties:
@@ -247,9 +284,6 @@ spec:
                   format: int32
                   type: integer
               type: object
-            lastResetRequest:
-              description: LastResetRequest identifies the most recent completed reset.
-              type: string
             observedGeneration:
               description: ObservedGeneration is the last observed generation.
               format: int64
@@ -315,18 +349,6 @@ spec:
                   description: Success is true when the last reconciliation cycle completed without error.
                   type: boolean
               type: object
-            registrationId:
-              description: RegistrationID identifies the durable backend registration and cancellation fence.
-              type: string
-            slotState:
-              description: SlotState is the state of the provider slot.
-              enum:
-              - Unconfigured
-              - Configuring
-              - Configured
-              - Resetting
-              - ResetFailed
-              type: string
           type: object
       required:
       - spec
@@ -396,10 +418,6 @@ spec:
         spec:
           description: spec defines the desired state of AzureRootKey
           properties:
-            configured:
-              default: true
-              description: Configured is false for an empty provider slot. Legacy resources default to true.
-              type: boolean
             federatedIdentity:
               description: FederatedIdentity is the Azure AD workload-identity federation config.
               properties:
@@ -426,10 +444,6 @@ spec:
               - Active
               - Deactivated
               type: string
-            resetRequest:
-              description: ResetRequest identifies an operator reset requested by the role holder.
-              maxLength: 128
-              type: string
             tenantNameRef:
               description: TenantNameRef is the account-name of the owning Tenant.
               type: string
@@ -440,8 +454,8 @@ spec:
           - tenantNameRef
           type: object
           x-kubernetes-validations:
-          - message: Configured slots require non-empty provider parameters
-            rule: '!self.configured || (self.tenantNameRef.size() > 0 && (has(self.vaultUrl) && self.vaultUrl.size() > 0) && (has(self.keyName) && self.keyName.size() > 0) && (has(self.federatedIdentity) && self.federatedIdentity.tenantId.size() > 0) && (has(self.federatedIdentity) && self.federatedIdentity.clientId.size() > 0))'
+          - message: A root key requires non-empty provider parameters
+            rule: self.tenantNameRef.size() > 0 && (has(self.vaultUrl) && self.vaultUrl.size() > 0) && (has(self.keyName) && self.keyName.size() > 0) && (has(self.federatedIdentity) && self.federatedIdentity.tenantId.size() > 0) && (has(self.federatedIdentity) && self.federatedIdentity.clientId.size() > 0)
         status:
           description: status defines the observed state of AzureRootKey
           properties:
@@ -533,9 +547,6 @@ spec:
                   format: int32
                   type: integer
               type: object
-            lastResetRequest:
-              description: LastResetRequest identifies the most recent completed reset.
-              type: string
             observedGeneration:
               description: ObservedGeneration is the last observed generation.
               format: int64
@@ -601,18 +612,6 @@ spec:
                   description: Success is true when the last reconciliation cycle completed without error.
                   type: boolean
               type: object
-            registrationId:
-              description: RegistrationID identifies the durable backend registration and cancellation fence.
-              type: string
-            slotState:
-              description: SlotState is the state of the provider slot.
-              enum:
-              - Unconfigured
-              - Configuring
-              - Configured
-              - Resetting
-              - ResetFailed
-              type: string
           type: object
       required:
       - spec
@@ -695,10 +694,6 @@ spec:
               - authMountPath
               - roleName
               type: object
-            configured:
-              default: true
-              description: Configured is false for an empty provider slot. Legacy resources default to true.
-              type: boolean
             enginePath:
               description: EnginePath is the OpenBao Transit engine mount path (e.g. "transit").
               type: string
@@ -712,10 +707,6 @@ spec:
               - Active
               - Deactivated
               type: string
-            resetRequest:
-              description: ResetRequest identifies an operator reset requested by the role holder.
-              maxLength: 128
-              type: string
             serverAddress:
               description: ServerAddress is the OpenBao API endpoint.
               type: string
@@ -726,8 +717,8 @@ spec:
           - tenantNameRef
           type: object
           x-kubernetes-validations:
-          - message: Configured slots require non-empty provider parameters
-            rule: '!self.configured || (self.tenantNameRef.size() > 0 && (has(self.enginePath) && self.enginePath.size() > 0) && (has(self.keyName) && self.keyName.size() > 0) && (has(self.serverAddress) && self.serverAddress.size() > 0) && (has(self.certAuth) && self.certAuth.authMountPath.size() > 0) && (has(self.certAuth) && self.certAuth.roleName.size() > 0))'
+          - message: A root key requires non-empty provider parameters
+            rule: self.tenantNameRef.size() > 0 && (has(self.enginePath) && self.enginePath.size() > 0) && (has(self.keyName) && self.keyName.size() > 0) && (has(self.serverAddress) && self.serverAddress.size() > 0) && (has(self.certAuth) && self.certAuth.authMountPath.size() > 0) && (has(self.certAuth) && self.certAuth.roleName.size() > 0)
         status:
           description: status defines the observed state of OpenBaoRootKey
           properties:
@@ -819,9 +810,6 @@ spec:
                   format: int32
                   type: integer
               type: object
-            lastResetRequest:
-              description: LastResetRequest identifies the most recent completed reset.
-              type: string
             observedGeneration:
               description: ObservedGeneration is the last observed generation.
               format: int64
@@ -887,18 +875,6 @@ spec:
                   description: Success is true when the last reconciliation cycle completed without error.
                   type: boolean
               type: object
-            registrationId:
-              description: RegistrationID identifies the durable backend registration and cancellation fence.
-              type: string
-            slotState:
-              description: SlotState is the state of the provider slot.
-              enum:
-              - Unconfigured
-              - Configuring
-              - Configured
-              - Resetting
-              - ResetFailed
-              type: string
           type: object
       required:
       - spec
@@ -960,10 +936,6 @@ spec:
         spec:
           description: spec defines the desired state of GCPRootKey
           properties:
-            configured:
-              default: true
-              description: Configured is false for an empty provider slot. Legacy resources default to true.
-              type: boolean
             keyUri:
               description: 'KeyURI is the GCP KMS resource name
 
@@ -976,10 +948,6 @@ spec:
               - Active
               - Deactivated
               type: string
-            resetRequest:
-              description: ResetRequest identifies an operator reset requested by the role holder.
-              maxLength: 128
-              type: string
             tenantNameRef:
               description: TenantNameRef is the account-name of the owning Tenant.
               type: string
@@ -987,8 +955,8 @@ spec:
           - tenantNameRef
           type: object
           x-kubernetes-validations:
-          - message: Configured slots require non-empty provider parameters
-            rule: '!self.configured || (self.tenantNameRef.size() > 0 && (has(self.keyUri) && self.keyUri.size() > 0))'
+          - message: A root key requires non-empty provider parameters
+            rule: self.tenantNameRef.size() > 0 && (has(self.keyUri) && self.keyUri.size() > 0)
         status:
           description: status defines the observed state of GCPRootKey
           properties:
@@ -1080,9 +1048,6 @@ spec:
                   format: int32
                   type: integer
               type: object
-            lastResetRequest:
-              description: LastResetRequest identifies the most recent completed reset.
-              type: string
             observedGeneration:
               description: ObservedGeneration is the last observed generation.
               format: int64
@@ -1148,18 +1113,6 @@ spec:
                   description: Success is true when the last reconciliation cycle completed without error.
                   type: boolean
               type: object
-            registrationId:
-              description: RegistrationID identifies the durable backend registration and cancellation fence.
-              type: string
-            slotState:
-              description: SlotState is the state of the provider slot.
-              enum:
-              - Unconfigured
-              - Configuring
-              - Configured
-              - Resetting
-              - ResetFailed
-              type: string
           type: object
       required:
       - spec
@@ -1223,10 +1176,6 @@ spec:
         spec:
           description: spec defines the desired state of VaultRootKey
           properties:
-            configured:
-              default: true
-              description: Configured is false for an empty provider slot. Legacy resources default to true.
-              type: boolean
             keyName:
               description: KeyName is the Vault Transit key name.
               type: string
@@ -1236,10 +1185,6 @@ spec:
               enum:
               - Active
               - Deactivated
-              type: string
-            resetRequest:
-              description: ResetRequest identifies an operator reset requested by the role holder.
-              maxLength: 128
               type: string
             serverAddress:
               description: ServerAddress is the Vault API endpoint.
@@ -1251,8 +1196,8 @@ spec:
           - tenantNameRef
           type: object
           x-kubernetes-validations:
-          - message: Configured slots require non-empty provider parameters
-            rule: '!self.configured || (self.tenantNameRef.size() > 0 && (has(self.serverAddress) && self.serverAddress.size() > 0) && (has(self.keyName) && self.keyName.size() > 0))'
+          - message: A root key requires non-empty provider parameters
+            rule: self.tenantNameRef.size() > 0 && (has(self.serverAddress) && self.serverAddress.size() > 0) && (has(self.keyName) && self.keyName.size() > 0)
         status:
           description: status defines the observed state of VaultRootKey
           properties:
@@ -1344,9 +1289,6 @@ spec:
                   format: int32
                   type: integer
               type: object
-            lastResetRequest:
-              description: LastResetRequest identifies the most recent completed reset.
-              type: string
             observedGeneration:
               description: ObservedGeneration is the last observed generation.
               format: int64
@@ -1412,18 +1354,6 @@ spec:
                   description: Success is true when the last reconciliation cycle completed without error.
                   type: boolean
               type: object
-            registrationId:
-              description: RegistrationID identifies the durable backend registration and cancellation fence.
-              type: string
-            slotState:
-              description: SlotState is the state of the provider slot.
-              enum:
-              - Unconfigured
-              - Configuring
-              - Configured
-              - Resetting
-              - ResetFailed
-              type: string
           type: object
       required:
       - spec
@@ -1485,20 +1415,12 @@ spec:
         spec:
           description: spec defines the desired state of HSMRootKey
           properties:
-            configured:
-              default: true
-              description: Configured is false for an empty provider slot. Legacy resources default to true.
-              type: boolean
             lifecycle:
               default: Active
               description: Lifecycle is the user-desired key lifecycle. Defaults to Active.
               enum:
               - Active
               - Deactivated
-              type: string
-            resetRequest:
-              description: ResetRequest identifies an operator reset requested by the role holder.
-              maxLength: 128
               type: string
             slotUri:
               description: SlotURI is the PKCS#11 URI identifying the HSM slot + token + key.
@@ -1510,8 +1432,8 @@ spec:
           - tenantNameRef
           type: object
           x-kubernetes-validations:
-          - message: Configured slots require non-empty provider parameters
-            rule: '!self.configured || (self.tenantNameRef.size() > 0 && (has(self.slotUri) && self.slotUri.size() > 0))'
+          - message: A root key requires non-empty provider parameters
+            rule: self.tenantNameRef.size() > 0 && (has(self.slotUri) && self.slotUri.size() > 0)
         status:
           description: status defines the observed state of HSMRootKey
           properties:
@@ -1603,9 +1525,6 @@ spec:
                   format: int32
                   type: integer
               type: object
-            lastResetRequest:
-              description: LastResetRequest identifies the most recent completed reset.
-              type: string
             observedGeneration:
               description: ObservedGeneration is the last observed generation.
               format: int64
@@ -1671,18 +1590,6 @@ spec:
                   description: Success is true when the last reconciliation cycle completed without error.
                   type: boolean
               type: object
-            registrationId:
-              description: RegistrationID identifies the durable backend registration and cancellation fence.
-              type: string
-            slotState:
-              description: SlotState is the state of the provider slot.
-              enum:
-              - Unconfigured
-              - Configuring
-              - Configured
-              - Resetting
-              - ResetFailed
-              type: string
           type: object
       required:
       - spec
