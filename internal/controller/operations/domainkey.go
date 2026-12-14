@@ -107,10 +107,10 @@ func (r *DomainKeyReconciler) Reconcile(ctx context.Context, req mcreconcile.Req
 	}
 
 	// If the DomainKey already exists (has a Krypton key id) and is
-	// transitioning to Deactivated, skip resolving the root key reference:
-	// deactivating does not need it.
+	// transitioning to Suspended, skip resolving the root key reference:
+	// suspending does not need it.
 	skipResolveCheck := dk.Status.CryptoState != nil && dk.Status.CryptoState.ID != "" &&
-		effectiveDesired == shared.DesiredLifecycleDeactivated
+		effectiveDesired == shared.DesiredLifecycleSuspended
 	if !skipResolveCheck {
 		if err := r.resolvePrimaryRootKey(ctx, cl, dk); err != nil {
 			r.setFailedCondition(ctx, cl, dk, "RootKeyResolutionFailed", err.Error())
@@ -121,7 +121,7 @@ func (r *DomainKeyReconciler) Reconcile(ctx context.Context, req mcreconcile.Req
 		}
 	}
 
-	// Step 1: new DomainKey — register tenant + create L2 key.
+	// Step 1: new DomainKey - register tenant + create L2 key.
 	if dk.Status.CryptoState == nil || dk.Status.CryptoState.ID == "" {
 		return r.createDomainKey(ctx, cl, dk)
 	}
@@ -141,7 +141,7 @@ func (r *DomainKeyReconciler) Reconcile(ctx context.Context, req mcreconcile.Req
 		}
 	}
 
-	// Step 3: lifecycle reconcile (Active ⇄ Deactivated).
+	// Step 3: lifecycle reconcile (Active ⇄ Suspended).
 	newState, transitioned, err := reconcileLifecycle(
 		ctx, r.APIClient, dk.Status.CryptoState.ID,
 		dk.Status.CryptoState.LifecycleState, effectiveDesired,
@@ -154,12 +154,12 @@ func (r *DomainKeyReconciler) Reconcile(ctx context.Context, req mcreconcile.Req
 		now := metav1.Now()
 		dk.Status.CryptoState.LifecycleState = newState
 		dk.Status.CryptoState.LastRotatedAt = &now
-		if newState == shared.LifecycleDeactivated {
+		if newState == shared.LifecycleSuspended {
 			meta.SetStatusCondition(&dk.Status.Conditions, metav1.Condition{
 				Type:               readyType,
 				Status:             metav1.ConditionFalse,
-				Reason:             reasonDeactivated,
-				Message:            "DomainKey deactivated per spec.lifecycle.",
+				Reason:             reasonSuspended,
+				Message:            "DomainKey suspended per spec.lifecycle.",
 				ObservedGeneration: dk.Generation,
 			})
 		} else {
@@ -295,7 +295,7 @@ func domainKeyOpenKCMName(dk *operationsv1alpha1.DomainKey) string {
 }
 
 // activatePreActiveDomainKey is Step 2: drive PreActive → Active once
-// Krypton reports the key is ready. Returns (result, done, err) — when
+// Krypton reports the key is ready. Returns (result, done, err) - when
 // done=true the caller should return immediately; otherwise the function
 // has updated the in-memory status and the caller should continue with
 // Step 3 (lifecycle reconcile).
@@ -528,7 +528,7 @@ func (r *DomainKeyReconciler) clusterClient(ctx context.Context, clusterName mul
 }
 
 // findEarlierDomainKey returns the Namespace DomainKey in the same namespace that
-// should "win" the singleton slot — the one created earliest, with the
+// should "win" the singleton slot - the one created earliest, with the
 // lexicographically-smaller name as a deterministic tiebreaker. Returns
 // (nil, nil) if dk itself is the winner or is not a Namespace DomainKey.
 // DomainKeys marked for deletion are ignored.
@@ -558,7 +558,7 @@ func (r *DomainKeyReconciler) findEarlierDomainKey(
 		case dk.CreationTimestamp.Before(&other.CreationTimestamp):
 			continue
 		default:
-			// Same creationTimestamp — deterministic tiebreaker by name.
+			// Same creationTimestamp - deterministic tiebreaker by name.
 			if other.Name < dk.Name {
 				return other, nil
 			}

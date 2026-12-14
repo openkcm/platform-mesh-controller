@@ -67,13 +67,11 @@ spec:
                 type: string
               lifecycle:
                 default: Active
-                description: |-
-                  Lifecycle is the user-desired key lifecycle. Defaults to Active.
-                  Setting to Deactivated cascades to all Data Encryption Keys under
-                  this Service Key.
+                description: Lifecycle is the user-desired key lifecycle. Defaults
+                  to Active.
                 enum:
                 - Active
-                - Deactivated
+                - Suspended
                 type: string
               tenantNameRef:
                 description: TenantNameRef is the account-name of the owning Tenant.

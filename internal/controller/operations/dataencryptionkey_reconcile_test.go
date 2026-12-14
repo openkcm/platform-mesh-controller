@@ -243,12 +243,12 @@ var _ = Describe("DataEncryptionKeyReconciler", func() {
 		Expect(meta.IsStatusConditionTrue(reloaded.Status.Conditions, operations.ReadyType)).To(BeTrue())
 	})
 
-	It("keeps the key pre-active while it should be deactivated", func() {
+	It("keeps the key pre-active while it should be suspended", func() {
 		// given
 		newDataEncryptionKeyReconciliationTenant(true)
 		newActiveServiceKeyForDataEncryptionKeyReconciliation()
 		dataEncryptionKey := newDataEncryptionKeyForReconciliation()
-		dataEncryptionKey.Spec.Lifecycle = shared.DesiredLifecycleDeactivated
+		dataEncryptionKey.Spec.Lifecycle = shared.DesiredLifecycleSuspended
 		Expect(k8sClient.Update(ctx, dataEncryptionKey)).To(Succeed())
 
 		// when
@@ -260,36 +260,36 @@ var _ = Describe("DataEncryptionKeyReconciler", func() {
 		Expect(reloaded.Status.CryptoState.LifecycleState).To(Equal(shared.LifecyclePreActive))
 	})
 
-	It("reports a key the backend already deactivated as not ready", func() {
+	It("reports a key the backend already suspended as not ready", func() {
 		// given
 		newDataEncryptionKeyReconciliationTenant(true)
 		newActiveServiceKeyForDataEncryptionKeyReconciliation()
 		dataEncryptionKey := newDataEncryptionKeyForReconciliation()
 		drive(reconciler, dataEncryptionKey, 3)
-		backend.keyLifecycle = shared.LifecycleDeactivated
-		deactivated := reloadDataEncryptionKey(dataEncryptionKey)
-		deactivated.Spec.Lifecycle = shared.DesiredLifecycleDeactivated
-		Expect(k8sClient.Update(ctx, deactivated)).To(Succeed())
+		backend.keyLifecycle = shared.LifecycleSuspended
+		suspended := reloadDataEncryptionKey(dataEncryptionKey)
+		suspended.Spec.Lifecycle = shared.DesiredLifecycleSuspended
+		Expect(k8sClient.Update(ctx, suspended)).To(Succeed())
 
 		// when
 		drive(reconciler, dataEncryptionKey, 1)
 
 		// then
 		reloaded := reloadDataEncryptionKey(dataEncryptionKey)
-		Expect(reloaded.Status.CryptoState.LifecycleState).To(Equal(shared.LifecycleDeactivated))
+		Expect(reloaded.Status.CryptoState.LifecycleState).To(Equal(shared.LifecycleSuspended))
 		Expect(meta.IsStatusConditionTrue(reloaded.Status.Conditions, operations.ReadyType)).To(BeFalse())
 	})
 
-	It("reports the failure when the backend cannot deactivate the key", func() {
+	It("reports the failure when the backend cannot suspend the key", func() {
 		// given
 		newDataEncryptionKeyReconciliationTenant(true)
 		newActiveServiceKeyForDataEncryptionKeyReconciliation()
 		dataEncryptionKey := newDataEncryptionKeyForReconciliation()
 		drive(reconciler, dataEncryptionKey, 3)
-		backend.noDeactivate = true
-		deactivated := reloadDataEncryptionKey(dataEncryptionKey)
-		deactivated.Spec.Lifecycle = shared.DesiredLifecycleDeactivated
-		Expect(k8sClient.Update(ctx, deactivated)).To(Succeed())
+		backend.noSuspend = true
+		suspended := reloadDataEncryptionKey(dataEncryptionKey)
+		suspended.Spec.Lifecycle = shared.DesiredLifecycleSuspended
+		Expect(k8sClient.Update(ctx, suspended)).To(Succeed())
 
 		// when
 		_, err := reconciler.Reconcile(ctx, requestFor(dataEncryptionKey))

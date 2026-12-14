@@ -92,13 +92,11 @@ spec:
                 type: array
               lifecycle:
                 default: Active
-                description: |-
-                  Lifecycle is the user-desired key lifecycle. Defaults to Active.
-                  Setting to Deactivated cascades to all ServiceKeys under this domain
-                  and their Data Encryption Keys.
+                description: Lifecycle is the user-desired key lifecycle. Defaults
+                  to Active.
                 enum:
                 - Active
-                - Deactivated
+                - Suspended
                 type: string
               primaryRootKeyRef:
                 description: |-

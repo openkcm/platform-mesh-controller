@@ -60,7 +60,7 @@ spec:
                   to Active.
                 enum:
                 - Active
-                - Deactivated
+                - Suspended
                 type: string
               serverAddress:
                 description: ServerAddress is the Vault API endpoint.

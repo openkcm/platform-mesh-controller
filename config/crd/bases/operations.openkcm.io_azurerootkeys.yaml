@@ -84,7 +84,7 @@ spec:
                   to Active.
                 enum:
                 - Active
-                - Deactivated
+                - Suspended
                 type: string
               tenantNameRef:
                 description: TenantNameRef is the account-name of the owning Tenant.

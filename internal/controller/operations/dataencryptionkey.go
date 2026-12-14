@@ -153,7 +153,7 @@ func (r *DataEncryptionKeyReconciler) Reconcile(ctx context.Context, req mcrecon
 		dek.Status.ReconciliationStatus.Message = "Data Encryption Key generated natively."
 	}
 
-	// Lifecycle reconcile (Active ⇄ Deactivated). DEK has no downstream
+	// Lifecycle reconcile (Active ⇄ Suspended). DEK has no downstream
 	// dependents so there is nothing to cascade further. Effective desired
 	// is clamped by parent SK above.
 	newState, transitioned, err := reconcileLifecycle(
@@ -185,12 +185,12 @@ func (r *DataEncryptionKeyReconciler) Reconcile(ctx context.Context, req mcrecon
 			Message:            "Metadata fully replicated.",
 			ObservedGeneration: dek.Generation,
 		})
-	case shared.LifecycleDeactivated:
+	case shared.LifecycleSuspended:
 		meta.SetStatusCondition(&dek.Status.Conditions, metav1.Condition{
 			Type:               readyType,
 			Status:             metav1.ConditionFalse,
-			Reason:             reasonDeactivated,
-			Message:            "DEK deactivated per spec.lifecycle.",
+			Reason:             reasonSuspended,
+			Message:            "DEK suspended per spec.lifecycle.",
 			ObservedGeneration: dek.Generation,
 		})
 	}

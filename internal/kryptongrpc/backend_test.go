@@ -40,13 +40,13 @@ import (
 type testKeyServer struct {
 	kryptonkeys.UnimplementedKeyServiceServer
 
-	mu             sync.Mutex
-	byName         map[string]*kryptonkeys.Key
-	byID           map[string]*kryptonkeys.Key
-	seq            int
-	announceLog    []*kryptonkeys.AnnounceKeyRequest
-	activateSeen   []string
-	deactivateSeen []string
+	mu           sync.Mutex
+	byName       map[string]*kryptonkeys.Key
+	byID         map[string]*kryptonkeys.Key
+	seq          int
+	announceLog  []*kryptonkeys.AnnounceKeyRequest
+	activateSeen []string
+	suspendSeen  []string
 }
 
 func newTestKeyServer() *testKeyServer {
@@ -108,17 +108,17 @@ func (s *testKeyServer) ActivateKey(
 	return &kryptonkeys.ActivateKeyResponse{}, nil
 }
 
-func (s *testKeyServer) DeactivateKey(
-	_ context.Context, req *kryptonkeys.DeactivateKeyRequest,
-) (*kryptonkeys.DeactivateKeyResponse, error) {
+func (s *testKeyServer) SuspendKey(
+	_ context.Context, req *kryptonkeys.SuspendKeyRequest,
+) (*kryptonkeys.SuspendKeyResponse, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	s.deactivateSeen = append(s.deactivateSeen, req.GetId())
+	s.suspendSeen = append(s.suspendSeen, req.GetId())
 	if key, ok := s.byID[req.GetTenantId()+"|"+req.GetId()]; ok {
-		key.LifeCycleState = kryptongrpc.KryptonKeyLifecycleDeactivated
+		key.LifeCycleState = kryptongrpc.KryptonKeyLifecycleSuspended
 	}
-	return &kryptonkeys.DeactivateKeyResponse{}, nil
+	return &kryptonkeys.SuspendKeyResponse{}, nil
 }
 
 func newBackendAgainst(t *testing.T, srv *testKeyServer) *kryptongrpc.Backend {
@@ -288,7 +288,8 @@ func TestBackendRejectsMalformedID(t *testing.T) {
 	require.Error(t, err, "a key id without a tenant must be rejected")
 }
 
-func TestBackendDeactivateKey(t *testing.T) {
+func TestBackendSuspendAndResumeKey(t *testing.T) {
+	// given
 	srv := newTestKeyServer()
 	b := newBackendAgainst(t, srv)
 	created, err := b.CreateKey(t.Context(), openkcmapi.CreateKeyRequest{TenantID: "tid", Kind: "L2", Name: "k"})
@@ -296,10 +297,30 @@ func TestBackendDeactivateKey(t *testing.T) {
 	_, err = b.ActivateKey(t.Context(), created.ID)
 	require.NoError(t, err, "ActivateKey")
 
-	deact, err := b.DeactivateKey(t.Context(), created.ID)
-	require.NoError(t, err, "DeactivateKey")
-	assert.Equal(t, string(shared.LifecycleDeactivated), deact.LifecycleState, "deactivated lifecycle")
-	assert.Equal(t, created.ID, deact.ID, "opaque id preserved")
+	// when
+	suspended, err := b.SuspendKey(t.Context(), created.ID)
+	require.NoError(t, err, "SuspendKey")
+	resumed, err := b.ActivateKey(t.Context(), created.ID)
+	require.NoError(t, err, "ActivateKey after SuspendKey")
+
+	// then
+	assert.Equal(t, string(shared.LifecycleSuspended), suspended.LifecycleState, "suspended lifecycle")
+	assert.Equal(t, created.ID, suspended.ID, "opaque id preserved")
+	assert.Len(t, srv.suspendSeen, 1, "one SuspendKey call")
+	assert.Equal(t, string(shared.LifecycleActive), resumed.LifecycleState, "active again")
+}
+
+func TestBackendSuspendKeyRejectsMalformedID(t *testing.T) {
+	// given
+	srv := newTestKeyServer()
+	b := newBackendAgainst(t, srv)
+
+	// when
+	_, err := b.SuspendKey(t.Context(), "no-separator")
+
+	// then
+	require.Error(t, err, "a key id without a tenant must be rejected")
+	assert.Empty(t, srv.suspendSeen, "Krypton must not be called")
 }
 
 func TestBackendKeyOpsUnsupportedByKrypton(t *testing.T) {

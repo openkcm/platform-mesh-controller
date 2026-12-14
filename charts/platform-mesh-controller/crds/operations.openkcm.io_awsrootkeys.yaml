@@ -162,14 +162,11 @@ spec:
                 type: string
               lifecycle:
                 default: Active
-                description: |-
-                  Lifecycle is the user-desired key lifecycle. Defaults to Active.
-                  Setting to Deactivated triggers a deactivation roundtrip via the
-                  upstream KMS and cascades to all dependent DomainKeys (and their
-                  downstream ServiceKeys + Data Encryption Keys).
+                description: Lifecycle is the user-desired key lifecycle. Defaults
+                  to Active.
                 enum:
                 - Active
-                - Deactivated
+                - Suspended
                 type: string
               region:
                 description: Region is the AWS region hosting the KMS key.
