@@ -71,8 +71,6 @@ type DomainKeySpec struct {
 	FallbackRootKeyRefs []shared.TypedReference `json:"fallbackRootKeyRefs,omitempty"`
 
 	// Lifecycle is the user-desired key lifecycle. Defaults to Active.
-	// Setting to Deactivated cascades to all ServiceKeys under this domain
-	// and their Data Encryption Keys.
 	// +optional
 	// +kubebuilder:default=Active
 	Lifecycle shared.DesiredLifecycle `json:"lifecycle,omitempty"`

@@ -166,16 +166,10 @@ spec:
               type: string
             lifecycle:
               default: Active
-              description: 'Lifecycle is the user-desired key lifecycle. Defaults to Active.
-
-                Setting to Deactivated triggers a deactivation roundtrip via the
-
-                upstream KMS and cascades to all dependent DomainKeys (and their
-
-                downstream ServiceKeys + Data Encryption Keys).'
+              description: Lifecycle is the user-desired key lifecycle. Defaults to Active.
               enum:
               - Active
-              - Deactivated
+              - Suspended
               type: string
             region:
               description: Region is the AWS region hosting the KMS key.
@@ -442,7 +436,7 @@ spec:
               description: Lifecycle is the user-desired key lifecycle. Defaults to Active.
               enum:
               - Active
-              - Deactivated
+              - Suspended
               type: string
             tenantNameRef:
               description: TenantNameRef is the account-name of the owning Tenant.
@@ -705,7 +699,7 @@ spec:
               description: Lifecycle is the user-desired key lifecycle. Defaults to Active.
               enum:
               - Active
-              - Deactivated
+              - Suspended
               type: string
             serverAddress:
               description: ServerAddress is the OpenBao API endpoint.
@@ -946,7 +940,7 @@ spec:
               description: Lifecycle is the user-desired key lifecycle. Defaults to Active.
               enum:
               - Active
-              - Deactivated
+              - Suspended
               type: string
             tenantNameRef:
               description: TenantNameRef is the account-name of the owning Tenant.
@@ -1184,7 +1178,7 @@ spec:
               description: Lifecycle is the user-desired key lifecycle. Defaults to Active.
               enum:
               - Active
-              - Deactivated
+              - Suspended
               type: string
             serverAddress:
               description: ServerAddress is the Vault API endpoint.
@@ -1420,7 +1414,7 @@ spec:
               description: Lifecycle is the user-desired key lifecycle. Defaults to Active.
               enum:
               - Active
-              - Deactivated
+              - Suspended
               type: string
             slotUri:
               description: SlotURI is the PKCS#11 URI identifying the HSM slot + token + key.
@@ -1695,14 +1689,10 @@ spec:
               type: array
             lifecycle:
               default: Active
-              description: 'Lifecycle is the user-desired key lifecycle. Defaults to Active.
-
-                Setting to Deactivated cascades to all ServiceKeys under this domain
-
-                and their Data Encryption Keys.'
+              description: Lifecycle is the user-desired key lifecycle. Defaults to Active.
               enum:
               - Active
-              - Deactivated
+              - Suspended
               type: string
             primaryRootKeyRef:
               description: 'PrimaryRootKeyRef points at the L1 root key that backs this
@@ -2003,14 +1993,10 @@ spec:
               type: string
             lifecycle:
               default: Active
-              description: 'Lifecycle is the user-desired key lifecycle. Defaults to Active.
-
-                Setting to Deactivated cascades to all Data Encryption Keys under
-
-                this Service Key.'
+              description: Lifecycle is the user-desired key lifecycle. Defaults to Active.
               enum:
               - Active
-              - Deactivated
+              - Suspended
               type: string
             tenantNameRef:
               description: TenantNameRef is the account-name of the owning Tenant.
@@ -2260,7 +2246,7 @@ spec:
               description: Lifecycle is the user-desired key lifecycle. Defaults to Active.
               enum:
               - Active
-              - Deactivated
+              - Suspended
               type: string
             serviceKeyRef:
               description: ServiceKeyRef is the name of the parent ServiceKey in the same workspace.

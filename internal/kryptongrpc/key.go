@@ -102,13 +102,15 @@ func (c *KeyClient) ActivateKey(ctx context.Context, id string, tenantID string)
 	}, nil
 }
 
-func (c *KeyClient) DeactivateKey(ctx context.Context, id string, tenantID string) (*openkcmapi.ActivateKeyResponse, error) {
-	_, err := c.keys.DeactivateKey(ctx, &kryptonkeys.DeactivateKeyRequest{
+func (c *KeyClient) SuspendKey(
+	ctx context.Context, id string, tenantID string,
+) (*openkcmapi.ActivateKeyResponse, error) {
+	_, err := c.keys.SuspendKey(ctx, &kryptonkeys.SuspendKeyRequest{
 		Id:       id,
 		TenantId: tenantID,
 	})
 	if err != nil {
-		return nil, translate("DeactivateKey", err)
+		return nil, translate("SuspendKey", err)
 	}
 
 	got, err := c.GetKey(ctx, id, tenantID)

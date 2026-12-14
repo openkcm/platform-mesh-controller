@@ -38,7 +38,7 @@ type testBackend struct {
 
 	// noDelete makes DeleteTenant and DeleteKey answer like the Krypton client does.
 	noDelete     bool
-	noDeactivate bool
+	noSuspend    bool
 	deleteKeyErr error
 	keyLifecycle shared.LifecycleState
 
@@ -46,6 +46,7 @@ type testBackend struct {
 	createRootKeyCalls []openkcmapi.CreateRootKeyRequest
 	l1Lifecycle        shared.LifecycleState
 	activateKeyCalls   []string
+	suspendKeyCalls    []string
 	deleteKeyCalls     []string
 
 	createTenantFn func(openkcmapi.CreateTenantRequest) (*openkcmapi.CreateTenantResponse, error)
@@ -143,16 +144,17 @@ func (f *testBackend) ActivateKey(_ context.Context, id string) (*openkcmapi.Act
 		Version:        1,
 	}, nil
 }
-func (f *testBackend) DeactivateKey(_ context.Context, id string) (*openkcmapi.ActivateKeyResponse, error) {
+func (f *testBackend) SuspendKey(_ context.Context, id string) (*openkcmapi.ActivateKeyResponse, error) {
 	f.mu.Lock()
-	noDeactivate := f.noDeactivate
+	f.suspendKeyCalls = append(f.suspendKeyCalls, id)
+	noSuspend := f.noSuspend
 	f.mu.Unlock()
-	if noDeactivate {
+	if noSuspend {
 		return nil, errors.ErrUnsupported
 	}
 	return &openkcmapi.ActivateKeyResponse{
 		ID:             id,
-		LifecycleState: string(shared.LifecycleDeactivated),
+		LifecycleState: string(shared.LifecycleSuspended),
 		Version:        1,
 	}, nil
 }

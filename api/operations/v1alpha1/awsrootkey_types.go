@@ -116,9 +116,6 @@ type AWSRootKeySpec struct {
 	Auth *AWSAuth `json:"auth,omitempty"`
 
 	// Lifecycle is the user-desired key lifecycle. Defaults to Active.
-	// Setting to Deactivated triggers a deactivation roundtrip via the
-	// upstream KMS and cascades to all dependent DomainKeys (and their
-	// downstream ServiceKeys + Data Encryption Keys).
 	// +optional
 	// +kubebuilder:default=Active
 	Lifecycle shared.DesiredLifecycle `json:"lifecycle,omitempty"`

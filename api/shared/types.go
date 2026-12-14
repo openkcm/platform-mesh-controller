@@ -55,20 +55,18 @@ const (
 )
 
 // DesiredLifecycle is the user-desired key lifecycle, settable on spec.
-// Limited to the user-controllable subset of the full Krypton lifecycle —
-// keys auto-progress PreActive→Active after creation, and the user can
-// request Deactivated to disable them. Suspended / Compromised / Destroyed
-// are reserved for KMS-driven transitions and are not user-settable.
-// +kubebuilder:validation:Enum=Active;Deactivated
+// Suspended is used to turn a key off because Krypton cannot activate a
+// Deactivated key again.
+// +kubebuilder:validation:Enum=Active;Suspended
 type DesiredLifecycle string
 
 const (
-	DesiredLifecycleActive      DesiredLifecycle = "Active"
-	DesiredLifecycleDeactivated DesiredLifecycle = "Deactivated"
+	DesiredLifecycleActive    DesiredLifecycle = "Active"
+	DesiredLifecycleSuspended DesiredLifecycle = "Suspended"
 )
 
 // CryptoState represents the Krypton cryptographic business state of a key.
-// Tenant does not carry a CryptoState — only crypto-bearing kinds (L1/L2/L3/L4) do.
+// Tenant does not carry a CryptoState - only crypto-bearing kinds (L1/L2/L3/L4) do.
 type CryptoState struct {
 	// ID is the Krypton-assigned key UUID.
 	// +optional

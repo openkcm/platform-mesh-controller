@@ -56,7 +56,7 @@ type KeyBackend interface {
 	DeleteKey(ctx context.Context, id string) error
 
 	ActivateKey(ctx context.Context, id string) (*openkcmapi.ActivateKeyResponse, error)
-	DeactivateKey(ctx context.Context, id string) (*openkcmapi.ActivateKeyResponse, error)
+	SuspendKey(ctx context.Context, id string) (*openkcmapi.ActivateKeyResponse, error)
 }
 
 // DataEncryptionKeyBackend is the slice the DataEncryptionKey reconciler drives.
@@ -66,13 +66,13 @@ type DataEncryptionKeyBackend interface {
 	DeleteDEK(ctx context.Context, id string) error
 
 	ActivateKey(ctx context.Context, id string) (*openkcmapi.ActivateKeyResponse, error)
-	DeactivateKey(ctx context.Context, id string) (*openkcmapi.ActivateKeyResponse, error)
+	SuspendKey(ctx context.Context, id string) (*openkcmapi.ActivateKeyResponse, error)
 }
 
 // keyLifecycler is the minimal surface reconcileLifecycle drives.
 type keyLifecycler interface {
 	ActivateKey(ctx context.Context, id string) (*openkcmapi.ActivateKeyResponse, error)
-	DeactivateKey(ctx context.Context, id string) (*openkcmapi.ActivateKeyResponse, error)
+	SuspendKey(ctx context.Context, id string) (*openkcmapi.ActivateKeyResponse, error)
 }
 
 // TenantBackend is the slice of the backend the Tenant reconciler drives. It

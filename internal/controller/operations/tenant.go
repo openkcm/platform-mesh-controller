@@ -49,7 +49,7 @@ const (
 
 	providerSyncedType          = "ProviderSynced"
 	reasonUpstreamAuthenticated = "UpstreamAuthenticated"
-	reasonDeactivated           = "Deactivated"
+	reasonSuspended             = "Suspended"
 	reasonKeyMaterialBound      = "KeyMaterialBound"
 	reasonSyncSuccessful        = "SyncSuccessful"
 )

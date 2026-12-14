@@ -42,8 +42,6 @@ type ServiceKeySpec struct {
 	DomainKeyNamespace string `json:"domainKeyNamespace,omitempty"`
 
 	// Lifecycle is the user-desired key lifecycle. Defaults to Active.
-	// Setting to Deactivated cascades to all Data Encryption Keys under
-	// this Service Key.
 	// +optional
 	// +kubebuilder:default=Active
 	Lifecycle shared.DesiredLifecycle `json:"lifecycle,omitempty"`

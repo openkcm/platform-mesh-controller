@@ -91,12 +91,12 @@ func (b *RootKeyBackend) ActivateKey(ctx context.Context, id string) (*openkcmap
 	return resp, nil
 }
 
-func (b *RootKeyBackend) DeactivateKey(ctx context.Context, id string) (*openkcmapi.ActivateKeyResponse, error) {
+func (b *RootKeyBackend) SuspendKey(ctx context.Context, id string) (*openkcmapi.ActivateKeyResponse, error) {
 	tenantID, keyID, err := unpackKeyID(id)
 	if err != nil {
 		return nil, err
 	}
-	resp, err := b.keys.DeactivateKey(ctx, keyID, tenantID)
+	resp, err := b.keys.SuspendKey(ctx, keyID, tenantID)
 	if err != nil {
 		return nil, err
 	}

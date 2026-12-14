@@ -76,7 +76,7 @@ spec:
                   to Active.
                 enum:
                 - Active
-                - Deactivated
+                - Suspended
                 type: string
               serviceKeyRef:
                 description: ServiceKeyRef is the name of the parent ServiceKey in
