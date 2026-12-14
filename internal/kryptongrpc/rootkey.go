@@ -151,18 +151,33 @@ func kryptonProvider(req openkcmapi.CreateProviderRequest) (*kryptonrootkey.Prov
 	return &kryptonrootkey.Provider{
 		Provider: &kryptonrootkey.Provider_AwsKms{
 			AwsKms: &kryptonrootkey.AwsKmsProvider{
-				Config: &kryptonrootkey.AwsKmsConfig{Region: req.Config[openkcmapi.AWSConfigRegion]},
-				Auth: &kryptonrootkey.AwsKmsAuth{
-					RoleArn: req.Config[openkcmapi.AWSConfigRoleARN],
-					CredentialSource: &kryptonrootkey.AwsKmsAuth_Static{
-						Static: &kryptonrootkey.AwsStaticCredentials{
-							AccessKeyId:     req.Auth[openkcmapi.AWSAuthAccessKeyID],
-							SecretAccessKey: req.Auth[openkcmapi.AWSAuthSecretAccessKey],
-						},
-					},
-				},
+				Config:      &kryptonrootkey.AwsKmsConfig{Region: req.Config[openkcmapi.AWSConfigRegion]},
+				Auth:        kryptonAWSAuth(req),
 				ProviderKey: &kryptonrootkey.AwsKmsKey{KeyArn: req.Config[openkcmapi.AWSConfigKeyARN]},
 			},
 		},
 	}, nil
+}
+
+func kryptonAWSAuth(req openkcmapi.CreateProviderRequest) *kryptonrootkey.AwsKmsAuth {
+	auth := &kryptonrootkey.AwsKmsAuth{RoleArn: req.Config[openkcmapi.AWSConfigRoleARN]}
+	if tokenEndpoint := req.Config[openkcmapi.AWSConfigTokenEndpoint]; tokenEndpoint != "" {
+		auth.CredentialSource = &kryptonrootkey.AwsKmsAuth_WebIdentity{
+			WebIdentity: &kryptonrootkey.AwsWebIdentityCredentials{
+				TokenEndpoint: tokenEndpoint,
+				ClientId:      req.Auth[openkcmapi.AWSAuthClientID],
+				ClientSecret:  req.Auth[openkcmapi.AWSAuthClientSecret],
+				Scope:         req.Config[openkcmapi.AWSConfigScope],
+				Audience:      req.Config[openkcmapi.AWSConfigAudience],
+			},
+		}
+		return auth
+	}
+	auth.CredentialSource = &kryptonrootkey.AwsKmsAuth_Static{
+		Static: &kryptonrootkey.AwsStaticCredentials{
+			AccessKeyId:     req.Auth[openkcmapi.AWSAuthAccessKeyID],
+			SecretAccessKey: req.Auth[openkcmapi.AWSAuthSecretAccessKey],
+		},
+	}
+	return auth
 }

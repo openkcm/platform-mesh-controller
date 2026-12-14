@@ -207,7 +207,11 @@ func (r *DomainKeyReconciler) rootKeyProvider(
 		return openkcmapi.CreateProviderRequest{}, &linkError{reason: "RootKeyResolutionFailed", err: err}
 	}
 
-	accessKey, err := readAWSAccessKey(ctx, cl, rk)
+	auth, err := awsAuthOf(rk)
+	if err != nil {
+		return openkcmapi.CreateProviderRequest{}, &linkError{reason: reasonProviderUnsupported, err: err}
+	}
+	credentials, err := readAWSCredentials(ctx, cl, rk, auth.secretEntries())
 	if err != nil {
 		reason := awsCredentialsFailureReason(err)
 		if reason == "" {
@@ -220,16 +224,11 @@ func (r *DomainKeyReconciler) rootKeyProvider(
 		openkcmapi.AWSConfigRegion: rk.Spec.Region,
 		openkcmapi.AWSConfigKeyARN: rk.Spec.KeyURI,
 	}
-	if rk.Spec.Auth != nil && rk.Spec.Auth.AccessKey != nil && rk.Spec.Auth.AccessKey.RoleARN != "" {
-		config[openkcmapi.AWSConfigRoleARN] = rk.Spec.Auth.AccessKey.RoleARN
-	}
+	maps.Copy(config, auth.requestConfig())
 	return openkcmapi.CreateProviderRequest{
 		Provider: openkcmapi.ProviderAWS,
 		Config:   config,
-		Auth: map[string]string{
-			openkcmapi.AWSAuthAccessKeyID:     accessKey.ID,
-			openkcmapi.AWSAuthSecretAccessKey: accessKey.Secret,
-		},
+		Auth:     credentials,
 	}, nil
 }
 

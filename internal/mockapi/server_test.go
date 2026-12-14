@@ -120,3 +120,32 @@ func TestDEKRequiresActiveServiceKey(t *testing.T) {
 	require.NoError(t, err, "create DEK")
 	require.Equal(t, mockapi.LifecyclePreActive, dek.LifecycleState, "new DEK lifecycle")
 }
+
+func TestCreateProviderAcceptsAWSWebIdentity(t *testing.T) {
+	client := startTestServer(t)
+	ctx := t.Context()
+	tenant, err := client.CreateTenant(ctx, openkcmapi.CreateTenantRequest{Name: "oidc-account"})
+	require.NoError(t, err, "create tenant")
+	root, err := client.CreateRootKey(ctx, openkcmapi.CreateRootKeyRequest{TenantID: tenant.ID, Name: "root"})
+	require.NoError(t, err, "create root key")
+	req := openkcmapi.CreateProviderRequest{
+		Provider: openkcmapi.ProviderAWS,
+		Config: map[string]string{
+			openkcmapi.AWSConfigRegion:        "eu-central-1",
+			openkcmapi.AWSConfigKeyARN:        "arn:aws:kms:eu-central-1:111122223333:key/1234abcd",
+			openkcmapi.AWSConfigRoleARN:       "arn:aws:iam::111122223333:role/openkcm-l1-access",
+			openkcmapi.AWSConfigTokenEndpoint: "https://idp.example.com/oauth2/token",
+		},
+		Auth: map[string]string{openkcmapi.AWSAuthClientID: "krypton"},
+	}
+
+	_, err = client.CreateProvider(ctx, root.ID, req)
+	var apiErr *openkcmapi.APIError
+	require.ErrorAs(t, err, &apiErr, "create provider without client secret")
+	require.Equal(t, "missing_auth", apiErr.Code, "create provider without client secret error code")
+
+	req.Auth[openkcmapi.AWSAuthClientSecret] = "client-secret"
+	linked, err := client.CreateProvider(ctx, root.ID, req)
+	require.NoError(t, err, "create provider with client credentials")
+	require.True(t, linked.Linked, "root key linked")
+}

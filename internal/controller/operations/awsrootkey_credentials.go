@@ -20,6 +20,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -34,6 +36,8 @@ const (
 	rootKeyCredentialsLabel    = "openkcm.io/root-key-credentials"
 	awsAccessKeyIDEntry        = "accessKeyId"
 	awsSecretAccessKeyEntry    = "secretAccessKey"
+	awsClientIDEntry           = "clientId"
+	awsClientSecretEntry       = "clientSecret"
 )
 
 const (
@@ -44,44 +48,40 @@ const (
 
 var errAWSCredentialsInvalid = errors.New("invalid AWS credentials Secret")
 
-type awsAccessKey struct {
-	ID     string
-	Secret string
-}
+// awsCredentials holds the secret values of a root key, keyed like the auth of the backend request.
+type awsCredentials map[string]string
 
-func (awsAccessKey) String() string   { return "awsAccessKey{redacted}" }
-func (awsAccessKey) GoString() string { return "awsAccessKey{redacted}" }
+func (awsCredentials) String() string   { return "awsCredentials{redacted}" }
+func (awsCredentials) GoString() string { return "awsCredentials{redacted}" }
 
 func awsCredentialsSecretName(rk *operationsv1alpha1.AWSRootKey) string {
 	return awsCredentialsSecretPrefix + rk.Name
 }
 
-func awsAccessKeyFromSecret(rk *operationsv1alpha1.AWSRootKey, s *corev1.Secret) (awsAccessKey, error) {
+func awsCredentialsFromSecret(
+	rk *operationsv1alpha1.AWSRootKey, s *corev1.Secret, entries map[string]string,
+) (awsCredentials, error) {
 	if expectedName := awsCredentialsSecretName(rk); s.Name != expectedName || s.Namespace != rk.Namespace {
-		return awsAccessKey{}, fmt.Errorf("%w: %s/%s is not %s/%s",
+		return nil, fmt.Errorf("%w: %s/%s is not %s/%s",
 			errAWSCredentialsInvalid, s.Namespace, s.Name, rk.Namespace, expectedName)
 	}
 	if s.Labels[rootKeyCredentialsLabel] != "true" {
-		return awsAccessKey{}, fmt.Errorf("%w: %s/%s lacks the label %s=true",
+		return nil, fmt.Errorf("%w: %s/%s lacks the label %s=true",
 			errAWSCredentialsInvalid, s.Namespace, s.Name, rootKeyCredentialsLabel)
 	}
 	if !isSecretOwnedByAWSRootKey(s, rk) {
-		return awsAccessKey{}, fmt.Errorf("%w: %s/%s is not owned by AWSRootKey %s (uid %s)",
+		return nil, fmt.Errorf("%w: %s/%s is not owned by AWSRootKey %s (uid %s)",
 			errAWSCredentialsInvalid, s.Namespace, s.Name, rk.Name, rk.UID)
 	}
-	key := awsAccessKey{
-		ID:     string(s.Data[awsAccessKeyIDEntry]),
-		Secret: string(s.Data[awsSecretAccessKeyEntry]),
+	credentials := awsCredentials{}
+	for _, entry := range slices.Sorted(maps.Keys(entries)) {
+		value := string(s.Data[entry])
+		if value == "" {
+			return nil, fmt.Errorf("%w: %s/%s has no %s", errAWSCredentialsInvalid, s.Namespace, s.Name, entry)
+		}
+		credentials[entries[entry]] = value
 	}
-	if key.ID == "" {
-		return awsAccessKey{}, fmt.Errorf("%w: %s/%s has no %s",
-			errAWSCredentialsInvalid, s.Namespace, s.Name, awsAccessKeyIDEntry)
-	}
-	if key.Secret == "" {
-		return awsAccessKey{}, fmt.Errorf("%w: %s/%s has no %s",
-			errAWSCredentialsInvalid, s.Namespace, s.Name, awsSecretAccessKeyEntry)
-	}
-	return key, nil
+	return credentials, nil
 }
 
 func isSecretOwnedByAWSRootKey(s *corev1.Secret, rk *operationsv1alpha1.AWSRootKey) bool {
@@ -93,17 +93,19 @@ func isSecretOwnedByAWSRootKey(s *corev1.Secret, rk *operationsv1alpha1.AWSRootK
 	return false
 }
 
-func readAWSAccessKey(ctx context.Context, reader client.Reader, rk *operationsv1alpha1.AWSRootKey) (awsAccessKey, error) {
+func readAWSCredentials(
+	ctx context.Context, reader client.Reader, rk *operationsv1alpha1.AWSRootKey, entries map[string]string,
+) (awsCredentials, error) {
 	secret := &corev1.Secret{}
 	key := types.NamespacedName{Namespace: rk.Namespace, Name: awsCredentialsSecretName(rk)}
 	if err := reader.Get(ctx, key, secret); err != nil {
 		if apierrors.IsNotFound(err) {
-			return awsAccessKey{}, fmt.Errorf("secret %s not found, or it lacks the label %s=true: %w",
+			return nil, fmt.Errorf("secret %s not found, or it lacks the label %s=true: %w",
 				key.Name, rootKeyCredentialsLabel, err)
 		}
-		return awsAccessKey{}, err
+		return nil, err
 	}
-	return awsAccessKeyFromSecret(rk, secret)
+	return awsCredentialsFromSecret(rk, secret, entries)
 }
 
 func awsCredentialsFailureReason(err error) string {
