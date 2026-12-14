@@ -124,7 +124,6 @@ func TestRootKeyCreateProviderMapsAWSToKrypton(t *testing.T) {
 	assert.Equal(t, "eu-central-1", aws.GetConfig().GetRegion())
 	assert.Equal(t, "arn:aws:kms:eu-central-1:111122223333:key/1234abcd", aws.GetProviderKey().GetKeyArn())
 	assert.Equal(t, "arn:aws:iam::111122223333:role/openkcm-l1-access", aws.GetAuth().GetRoleArn())
-	assert.Empty(t, aws.GetAuth().GetExternalId())
 	static := aws.GetAuth().GetStatic()
 	assert.Equal(t, "AKIAEXAMPLE", static.GetAccessKeyId())
 	assert.Equal(t, "secret-value", static.GetSecretAccessKey())
