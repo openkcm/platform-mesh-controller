@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.18.0 (2026-12-14)
+
+## What's Changed
+* feat: add web identity auth to aws root keys and drop slot fields by @ykld-work in https://github.com/openkcm/platform-mesh-controller/pull/80
+* feat: suspend keys instead of deactivating them by @ykld-work in https://github.com/openkcm/platform-mesh-controller/pull/85
+
+
+**Full Changelog**: https://github.com/openkcm/platform-mesh-controller/compare/v0.17.0...v0.18.0
+
 ## 0.17.0 (2026-11-23)
 
 ## What's Changed
