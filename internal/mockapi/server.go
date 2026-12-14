@@ -390,11 +390,22 @@ type providerFields struct {
 	auth   []string
 }
 
+const providerAWS = "aws"
+
 var requiredProviderFields = map[string]providerFields{
-	"aws": {
+	providerAWS: {
 		config: []string{"region", "keyArn"},
 		auth:   []string{"accessKeyId", "secretAccessKey"},
 	},
+}
+
+var awsWebIdentityAuthFields = []string{"clientId", "clientSecret"}
+
+func requiredAuthFields(req createProviderRequest) []string {
+	if req.Provider == providerAWS && req.Config["tokenEndpoint"] != "" {
+		return awsWebIdentityAuthFields
+	}
+	return requiredProviderFields[req.Provider].auth
 }
 
 func rootKeyKind(provider string) string {
@@ -418,13 +429,12 @@ func validProvider(provider string) bool {
 }
 
 func missingProviderField(req createProviderRequest) (string, string) {
-	fields := requiredProviderFields[req.Provider]
-	for _, name := range fields.config {
+	for _, name := range requiredProviderFields[req.Provider].config {
 		if req.Config[name] == "" {
 			return "missing_config", fmt.Sprintf("config.%s is required for provider %s", name, req.Provider)
 		}
 	}
-	for _, name := range fields.auth {
+	for _, name := range requiredAuthFields(req) {
 		if req.Auth[name] == "" {
 			return "missing_auth", fmt.Sprintf("auth.%s is required for provider %s", name, req.Provider)
 		}
