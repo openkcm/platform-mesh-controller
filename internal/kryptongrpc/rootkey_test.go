@@ -137,6 +137,31 @@ func TestRootKeyCreateProviderMapsAWSToKrypton(t *testing.T) {
 	assert.Equal(t, openkcmapi.ProcessingStateReady, got.ProcessingState)
 }
 
+func TestRootKeyCreateProviderMapsAWSWebIdentityToKrypton(t *testing.T) {
+	providers := &testProviderServer{}
+	backend := newRootKeyBackendAgainst(t, newTestKeyServer(), providers)
+	id := announceL1(t, backend)
+	req := awsProviderRequest()
+	req.Config["tokenEndpoint"] = "https://idp.example.com/oauth2/token"
+	req.Config["scope"] = "kms"
+	req.Auth = map[string]string{"clientId": "krypton", "clientSecret": "client-secret"}
+
+	_, err := backend.CreateProvider(context.Background(), id, req)
+
+	require.NoError(t, err)
+	require.Len(t, providers.created, 1)
+	auth := providers.created[0].GetProvider().GetAwsKms().GetAuth()
+	assert.Equal(t, "arn:aws:iam::111122223333:role/openkcm-l1-access", auth.GetRoleArn())
+	assert.Nil(t, auth.GetStatic())
+	webIdentity := auth.GetWebIdentity()
+	require.NotNil(t, webIdentity)
+	assert.Equal(t, "https://idp.example.com/oauth2/token", webIdentity.GetTokenEndpoint())
+	assert.Equal(t, "krypton", webIdentity.GetClientId())
+	assert.Equal(t, "client-secret", webIdentity.GetClientSecret())
+	assert.Equal(t, "kms", webIdentity.GetScope())
+	assert.Empty(t, webIdentity.GetAudience())
+}
+
 func TestRootKeyCreateProviderSendsNoRoleWhenNoneIsGiven(t *testing.T) {
 	providers := &testProviderServer{}
 	backend := newRootKeyBackendAgainst(t, newTestKeyServer(), providers)

@@ -219,13 +219,6 @@ func (r *DomainKeyReconciler) rootKeyProvider(
 		}
 		return openkcmapi.CreateProviderRequest{}, &linkError{reason: reason, err: err}
 	}
-	if rk.Spec.Auth.Method == operationsv1alpha1.AWSAuthMethodWebIdentity {
-		// TODO: the backends cannot take the WebIdentity method yet, so an OIDC root key is not linked.
-		return openkcmapi.CreateProviderRequest{}, &linkError{
-			reason: reasonProviderUnsupported,
-			err:    errors.New("linking an AWSRootKey with the WebIdentity method is not supported yet"),
-		}
-	}
 
 	config := map[string]string{
 		openkcmapi.AWSConfigRegion: rk.Spec.Region,

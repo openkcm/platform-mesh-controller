@@ -243,7 +243,7 @@ var _ = Describe("DomainKeyReconciler linking through a backend that reports no 
 		Expect(ready.Reason).To(Equal("AwaitingRootKeyActivation"))
 	})
 
-	It("does not link an OIDC root key yet", func() {
+	It("binds an OIDC root key with its client credentials", func() {
 		// given
 		root := newWebIdentityRootKey(map[string][]byte{
 			"clientId":     []byte(testOIDCClientID),
@@ -255,11 +255,22 @@ var _ = Describe("DomainKeyReconciler linking through a backend that reports no 
 		drive(reconciler, dk, 8)
 
 		// then
-		Expect(backend.providerCalls).To(BeEmpty())
-		ready := condition(reloadDomainKey(dk.Name), operations.ReadyType)
-		Expect(ready).NotTo(BeNil())
-		Expect(ready.Reason).To(Equal("ProviderUnsupported"))
-		Expect(ready.Message).To(ContainSubstring("WebIdentity method is not supported yet"))
+		Expect(backend.providerCalls).To(HaveLen(1))
+		request := backend.providerCalls[0].request
+		Expect(request.Config).To(Equal(map[string]string{
+			openkcmapi.AWSConfigRegion:        root.Spec.Region,
+			openkcmapi.AWSConfigKeyARN:        root.Spec.KeyURI,
+			openkcmapi.AWSConfigRoleARN:       "arn:aws:iam::111122223333:role/openkcm-root-key",
+			openkcmapi.AWSConfigTokenEndpoint: "https://login.example.com/oauth2/token",
+			openkcmapi.AWSConfigAudience:      "sts.amazonaws.com",
+		}))
+		Expect(request.Auth).To(Equal(map[string]string{
+			openkcmapi.AWSAuthClientID:     testOIDCClientID,
+			openkcmapi.AWSAuthClientSecret: testOIDCClientSecret,
+		}))
+		linked := condition(reloadDomainKey(dk.Name), "RootKeyLinked")
+		Expect(linked).NotTo(BeNil())
+		Expect(linked.Status).To(Equal(metav1.ConditionTrue))
 	})
 
 	It("does not bind an OIDC root key whose Secret has no client secret", func() {
