@@ -26,6 +26,8 @@ import (
 	"github.com/openkcm/platform-mesh-controller/internal/openkcmapi"
 )
 
+const testL1KeyID = "tenant/l1"
+
 type unsupportedL1Backend struct {
 	removeErr error
 	deleteErr error
@@ -66,7 +68,7 @@ func TestKryptonRootKeyBackendCanLinkRootKeys(t *testing.T) {
 func TestDeleteL1KeyToleratesAnUnsupportedProviderRemoval(t *testing.T) {
 	// given
 	dk := &operationsv1alpha1.DomainKey{}
-	dk.Status.L1KeyID = "tenant/l1"
+	dk.Status.L1KeyID = testL1KeyID
 	r := &DomainKeyReconciler{L1Keys: unsupportedL1Backend{removeErr: errors.ErrUnsupported}}
 
 	// when
@@ -81,7 +83,7 @@ func TestDeleteL1KeyToleratesAnUnsupportedProviderRemoval(t *testing.T) {
 func TestDeleteL1KeyFailsWhenTheBackendCannotDeleteIt(t *testing.T) {
 	// given
 	dk := &operationsv1alpha1.DomainKey{}
-	dk.Status.L1KeyID = "tenant/l1"
+	dk.Status.L1KeyID = testL1KeyID
 	r := &DomainKeyReconciler{L1Keys: unsupportedL1Backend{deleteErr: errors.ErrUnsupported}}
 
 	// when
@@ -95,7 +97,7 @@ func TestDeleteL1KeyFailsWhenTheBackendCannotDeleteIt(t *testing.T) {
 
 func TestDeleteL1KeyStillFailsOnARealError(t *testing.T) {
 	dk := &operationsv1alpha1.DomainKey{}
-	dk.Status.L1KeyID = "tenant/l1"
+	dk.Status.L1KeyID = testL1KeyID
 	boom := errors.New("backend down")
 	r := &DomainKeyReconciler{L1Keys: unsupportedL1Backend{removeErr: boom}}
 
