@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.19.0 (2026-12-18)
+
+## What's Changed
+* feat: destroy keys in krypton on delete by @ykld-work in https://github.com/openkcm/platform-mesh-controller/pull/86
+
+
+**Full Changelog**: https://github.com/openkcm/platform-mesh-controller/compare/v0.18.0...v0.19.0
+
 ## 0.18.0 (2026-12-14)
 
 ## What's Changed
