@@ -18,7 +18,6 @@ package operations
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -399,17 +398,12 @@ func (r *ServiceKeyReconciler) handleDeletion(ctx context.Context, cl client.Cli
 	}
 
 	if sk.Status.CryptoState != nil && sk.Status.CryptoState.ID != "" {
-		err := r.APIClient.DeleteKey(ctx, sk.Status.CryptoState.ID)
-		switch {
-		case errors.Is(err, errors.ErrUnsupported):
-			// TODO: Krypton has no DeleteKey RPC yet, so we skip upstream cleanup and just drop the finalizer.
-			logger.Info("Backend cannot delete keys; skipping upstream cleanup", "keyID", sk.Status.CryptoState.ID)
-		case err != nil:
+		if err := r.APIClient.DeleteKey(ctx, sk.Status.CryptoState.ID); err != nil {
 			logger.Error(err, "Failed to delete ServiceKey in OpenKCM; will retry", "keyID", sk.Status.CryptoState.ID)
+			r.setFailedCondition(ctx, cl, sk, reasonDeleteFailed, "Deleting the ServiceKey in OpenKCM failed: "+err.Error())
 			return ctrl.Result{}, err
-		default:
-			logger.Info("ServiceKey deleted from OpenKCM", "keyID", sk.Status.CryptoState.ID)
 		}
+		logger.Info("ServiceKey deleted from OpenKCM", "keyID", sk.Status.CryptoState.ID)
 	}
 
 	controllerutil.RemoveFinalizer(sk, serviceKeyFinalizer)

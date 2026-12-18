@@ -47,6 +47,8 @@ const (
 	reasonCreated = "TenantCreated"
 	reasonFailed  = "CreateFailed"
 
+	reasonDeleteFailed = "DeleteFailed"
+
 	providerSyncedType          = "ProviderSynced"
 	reasonUpstreamAuthenticated = "UpstreamAuthenticated"
 	reasonSuspended             = "Suspended"

@@ -123,6 +123,19 @@ func (c *KeyClient) SuspendKey(
 	}, nil
 }
 
+func (c *KeyClient) DestroyKey(ctx context.Context, id string, tenantID string) error {
+	resp, err := c.keys.DestroyKey(ctx, &kryptonkeys.DestroyKeyRequest{
+		Id:       id,
+		TenantId: tenantID,
+	})
+	if err != nil {
+		return translate("DestroyKey", err)
+	}
+	log.FromContext(ctx).Info("Krypton DestroyKey accepted (an asynchronous job)",
+		"tenantID", tenantID, "keyID", id, "jobGroupID", resp.GetJobGroupId())
+	return nil
+}
+
 func processingState(key *kryptonkeys.Key) string {
 	status := key.GetKeyProcessingState().GetStatus()
 	if status == kryptonProcessingCompleted {

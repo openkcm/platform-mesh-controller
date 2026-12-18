@@ -39,10 +39,11 @@ import (
 type testProviderServer struct {
 	kryptonrootkey.UnimplementedServiceServer
 
-	mu       sync.Mutex
-	created  []*kryptonrootkey.CreateProviderRequest
-	removed  []*kryptonrootkey.RemoveProviderRequest
-	createFn func(*kryptonrootkey.CreateProviderRequest) error
+	mu        sync.Mutex
+	created   []*kryptonrootkey.CreateProviderRequest
+	removed   []*kryptonrootkey.RemoveProviderRequest
+	createFn  func(*kryptonrootkey.CreateProviderRequest) error
+	removeErr error
 }
 
 func (s *testProviderServer) CreateProvider(
@@ -67,6 +68,9 @@ func (s *testProviderServer) RemoveProvider(
 	defer s.mu.Unlock()
 
 	s.removed = append(s.removed, req)
+	if s.removeErr != nil {
+		return nil, s.removeErr
+	}
 	return &kryptonrootkey.RemoveProviderResponse{}, nil
 }
 
@@ -223,13 +227,48 @@ func TestRootKeyRemoveProviderIsUnsupportedAndCallsNothing(t *testing.T) {
 	assert.Empty(t, providers.removed)
 }
 
-func TestRootKeyDeleteIsUnsupportedAndCallsNothing(t *testing.T) {
+func TestRootKeyDeleteDestroysTheL1AndDropsItsCredentials(t *testing.T) {
+	// given
+	keys := newTestKeyServer()
 	providers := &testProviderServer{}
+	backend := newRootKeyBackendAgainst(t, keys, providers)
+	id := announceL1(t, backend)
+
+	// when
+	err := backend.DeleteRootKey(context.Background(), id)
+
+	// then
+	require.NoError(t, err)
+	assert.Len(t, keys.destroySeen, 1)
+	require.Len(t, providers.removed, 1)
+	assert.Equal(t, "tenant-1", providers.removed[0].GetTenantId())
+}
+
+func TestRootKeyDeleteIsDoneWhenTheCredentialsAreAlreadyGone(t *testing.T) {
+	// given
+	providers := &testProviderServer{removeErr: status.Error(codes.NotFound, "secret not found")}
 	backend := newRootKeyBackendAgainst(t, newTestKeyServer(), providers)
 	id := announceL1(t, backend)
 
+	// when
 	err := backend.DeleteRootKey(context.Background(), id)
 
-	require.ErrorIs(t, err, errors.ErrUnsupported)
+	// then
+	require.NoError(t, err)
+}
+
+func TestRootKeyDeleteKeepsTheCredentialsWhenDestroyFails(t *testing.T) {
+	// given
+	keys := newTestKeyServer()
+	keys.destroyErr = status.Error(codes.Unimplemented, "unknown method DestroyKey")
+	providers := &testProviderServer{}
+	backend := newRootKeyBackendAgainst(t, keys, providers)
+	id := announceL1(t, backend)
+
+	// when
+	err := backend.DeleteRootKey(context.Background(), id)
+
+	// then
+	require.Error(t, err)
 	assert.Empty(t, providers.removed)
 }

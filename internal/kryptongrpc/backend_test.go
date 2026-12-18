@@ -26,6 +26,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	kryptonkeys "github.com/openkcm/krypton/pkg/api/v1/proto/admin/keys"
 
@@ -47,6 +49,8 @@ type testKeyServer struct {
 	announceLog  []*kryptonkeys.AnnounceKeyRequest
 	activateSeen []string
 	suspendSeen  []string
+	destroySeen  []string
+	destroyErr   error
 }
 
 func newTestKeyServer() *testKeyServer {
@@ -90,9 +94,25 @@ func (s *testKeyServer) GetKey(
 
 	key, ok := s.byID[req.GetTenantId()+"|"+req.GetId()]
 	if !ok {
-		return &kryptonkeys.GetKeyResponse{}, nil
+		return nil, status.Error(codes.NotFound, "key not found")
 	}
 	return &kryptonkeys.GetKeyResponse{Key: key}, nil
+}
+
+func (s *testKeyServer) DestroyKey(
+	_ context.Context, req *kryptonkeys.DestroyKeyRequest,
+) (*kryptonkeys.DestroyKeyResponse, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.destroyErr != nil {
+		return nil, s.destroyErr
+	}
+	s.destroySeen = append(s.destroySeen, req.GetId())
+	if key, ok := s.byID[req.GetTenantId()+"|"+req.GetId()]; ok {
+		key.LifeCycleState = kryptongrpc.KryptonKeyLifecycleDestroyed
+	}
+	return &kryptonkeys.DestroyKeyResponse{JobGroupId: "job-group-1"}, nil
 }
 
 func (s *testKeyServer) ActivateKey(
@@ -323,8 +343,120 @@ func TestBackendSuspendKeyRejectsMalformedID(t *testing.T) {
 	assert.Empty(t, srv.suspendSeen, "Krypton must not be called")
 }
 
-func TestBackendKeyOpsUnsupportedByKrypton(t *testing.T) {
-	b := newBackendAgainst(t, newTestKeyServer())
-	assert.ErrorIs(t, b.DeleteKey(t.Context(), "t/k"), errors.ErrUnsupported, "DeleteKey error")
-	assert.ErrorIs(t, b.DeleteDEK(t.Context(), "t/k"), errors.ErrUnsupported, "DeleteDEK error")
+func TestBackendDeleteKeyDestroysInKrypton(t *testing.T) {
+	// given
+	srv := newTestKeyServer()
+	b := newBackendAgainst(t, srv)
+	created, err := b.CreateKey(t.Context(), openkcmapi.CreateKeyRequest{
+		TenantID: testKeyTenantID, Kind: "L2", Name: testDomainKeyName,
+	})
+	require.NoError(t, err, "CreateKey")
+
+	// when
+	err = b.DeleteKey(t.Context(), created.ID)
+
+	// then
+	require.NoError(t, err, "DeleteKey")
+	assert.Equal(t, []string{"key-2"}, srv.destroySeen, "destroyed keys")
+	got, err := b.GetKey(t.Context(), created.ID)
+	require.NoError(t, err, "GetKey")
+	assert.Equal(t, string(shared.LifecycleDestroyed), got.LifecycleState, "lifecycle")
+}
+
+func TestBackendDeleteDEKDestroysInKrypton(t *testing.T) {
+	// given
+	srv := newTestKeyServer()
+	b := newBackendAgainst(t, srv)
+	created, err := b.CreateKey(t.Context(), openkcmapi.CreateKeyRequest{
+		TenantID: testKeyTenantID, Kind: "L2", Name: testDomainKeyName,
+	})
+	require.NoError(t, err, "CreateKey")
+
+	// when
+	err = b.DeleteDEK(t.Context(), created.ID)
+
+	// then
+	require.NoError(t, err, "DeleteDEK")
+	assert.Equal(t, []string{"key-2"}, srv.destroySeen, "destroyed keys")
+}
+
+func TestBackendDeleteKeyIsDoneWhenKryptonDoesNotKnowTheKey(t *testing.T) {
+	// given
+	srv := newTestKeyServer()
+	b := newBackendAgainst(t, srv)
+
+	// when
+	err := b.DeleteKey(t.Context(), testKeyTenantID+"/unknown")
+
+	// then
+	require.NoError(t, err, "DeleteKey")
+	assert.Empty(t, srv.destroySeen, "DestroyKey must not be called")
+}
+
+func TestBackendDeleteKeyIsDoneWhenAlreadyDestroyed(t *testing.T) {
+	// given
+	srv := newTestKeyServer()
+	b := newBackendAgainst(t, srv)
+	created, err := b.CreateKey(t.Context(), openkcmapi.CreateKeyRequest{
+		TenantID: testKeyTenantID, Kind: "L2", Name: testDomainKeyName,
+	})
+	require.NoError(t, err, "CreateKey")
+	require.NoError(t, b.DeleteKey(t.Context(), created.ID), "first DeleteKey")
+
+	// when
+	err = b.DeleteKey(t.Context(), created.ID)
+
+	// then
+	require.NoError(t, err, "second DeleteKey")
+	assert.Len(t, srv.destroySeen, 1, "DestroyKey called once")
+}
+
+func TestBackendDeleteKeyFailsWhenGatewayDoesNotRouteDestroy(t *testing.T) {
+	// given
+	srv := newTestKeyServer()
+	srv.destroyErr = status.Error(codes.Unimplemented, "unknown method DestroyKey")
+	b := newBackendAgainst(t, srv)
+	created, err := b.CreateKey(t.Context(), openkcmapi.CreateKeyRequest{
+		TenantID: testKeyTenantID, Kind: "L2", Name: testDomainKeyName,
+	})
+	require.NoError(t, err, "CreateKey")
+
+	// when
+	err = b.DeleteKey(t.Context(), created.ID)
+
+	// then
+	require.Error(t, err, "DeleteKey")
+	assert.NotErrorIs(t, err, errors.ErrUnsupported, "the key must not be dropped while Krypton still has it")
+}
+
+func TestBackendDeleteKeyRetriesWhenKryptonFails(t *testing.T) {
+	// given
+	srv := newTestKeyServer()
+	srv.destroyErr = status.Error(codes.Unavailable, "krypton is down")
+	b := newBackendAgainst(t, srv)
+	created, err := b.CreateKey(t.Context(), openkcmapi.CreateKeyRequest{
+		TenantID: testKeyTenantID, Kind: "L2", Name: testDomainKeyName,
+	})
+	require.NoError(t, err, "CreateKey")
+
+	// when
+	err = b.DeleteKey(t.Context(), created.ID)
+
+	// then
+	require.Error(t, err, "DeleteKey")
+	assert.NotErrorIs(t, err, errors.ErrUnsupported, "an outage must not drop the finalizer")
+	assert.True(t, openkcmapi.IsRetryable(err), "retryable")
+}
+
+func TestBackendDeleteKeyRejectsMalformedID(t *testing.T) {
+	// given
+	srv := newTestKeyServer()
+	b := newBackendAgainst(t, srv)
+
+	// when
+	err := b.DeleteKey(t.Context(), "no-separator")
+
+	// then
+	require.Error(t, err, "a key id without a tenant must be rejected")
+	assert.Empty(t, srv.destroySeen, "Krypton must not be called")
 }

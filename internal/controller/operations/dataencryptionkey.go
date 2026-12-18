@@ -18,7 +18,6 @@ package operations
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -308,13 +307,9 @@ func (r *DataEncryptionKeyReconciler) handleDeletion(ctx context.Context, cl cli
 		return ctrl.Result{}, nil
 	}
 	if dek.Status.CryptoState != nil && dek.Status.CryptoState.ID != "" {
-		err := r.APIClient.DeleteDEK(ctx, dek.Status.CryptoState.ID)
-		switch {
-		case errors.Is(err, errors.ErrUnsupported):
-			// TODO: Krypton has no DeleteKey RPC yet, so we skip upstream cleanup and just drop the finalizer.
-			logger.Info("Backend cannot delete keys; skipping upstream cleanup", "dekID", dek.Status.CryptoState.ID)
-		case err != nil:
+		if err := r.APIClient.DeleteDEK(ctx, dek.Status.CryptoState.ID); err != nil {
 			logger.Error(err, "Failed to delete DEK in OpenKCM; will retry", "dekID", dek.Status.CryptoState.ID)
+			r.setFailed(ctx, cl, dek, reasonDeleteFailed, "Deleting the DEK in OpenKCM failed: "+err.Error())
 			return ctrl.Result{}, err
 		}
 	}

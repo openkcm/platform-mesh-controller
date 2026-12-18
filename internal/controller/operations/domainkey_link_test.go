@@ -63,16 +63,33 @@ func TestKryptonRootKeyBackendCanLinkRootKeys(t *testing.T) {
 	}
 }
 
-func TestDeleteL1KeySkipsWhatTheBackendCannotRemove(t *testing.T) {
+func TestDeleteL1KeyToleratesAnUnsupportedProviderRemoval(t *testing.T) {
+	// given
 	dk := &operationsv1alpha1.DomainKey{}
 	dk.Status.L1KeyID = "tenant/l1"
-	r := &DomainKeyReconciler{L1Keys: unsupportedL1Backend{
-		removeErr: errors.ErrUnsupported,
-		deleteErr: errors.ErrUnsupported,
-	}}
+	r := &DomainKeyReconciler{L1Keys: unsupportedL1Backend{removeErr: errors.ErrUnsupported}}
 
-	if err := r.deleteL1Key(context.Background(), dk); err != nil {
-		t.Fatalf("an unsupported removal must not block the DomainKey deletion: %v", err)
+	// when
+	err := r.deleteL1Key(context.Background(), dk)
+
+	// then
+	if err != nil {
+		t.Fatalf("an unsupported provider removal must not block the DomainKey deletion: %v", err)
+	}
+}
+
+func TestDeleteL1KeyFailsWhenTheBackendCannotDeleteIt(t *testing.T) {
+	// given
+	dk := &operationsv1alpha1.DomainKey{}
+	dk.Status.L1KeyID = "tenant/l1"
+	r := &DomainKeyReconciler{L1Keys: unsupportedL1Backend{deleteErr: errors.ErrUnsupported}}
+
+	// when
+	err := r.deleteL1Key(context.Background(), dk)
+
+	// then
+	if !errors.Is(err, errors.ErrUnsupported) {
+		t.Fatalf("an L1 the backend cannot delete must keep the DomainKey, got %v", err)
 	}
 }
 

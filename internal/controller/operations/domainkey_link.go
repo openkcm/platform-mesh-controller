@@ -240,12 +240,12 @@ func (r *DomainKeyReconciler) deleteL1Key(ctx context.Context, dk *operationsv1a
 	if !ok {
 		return nil
 	}
+	// Krypton's RemoveProvider is unsupported; its DeleteRootKey drops the provider credentials itself.
 	if err := linker.RemoveProvider(ctx, dk.Status.L1KeyID); err != nil &&
 		!openkcmapi.IsNotFound(err) && !errors.Is(err, errors.ErrUnsupported) {
 		return err
 	}
-	if err := linker.DeleteRootKey(ctx, dk.Status.L1KeyID); err != nil &&
-		!openkcmapi.IsNotFound(err) && !errors.Is(err, errors.ErrUnsupported) {
+	if err := linker.DeleteRootKey(ctx, dk.Status.L1KeyID); err != nil && !openkcmapi.IsNotFound(err) {
 		return err
 	}
 	log.FromContext(ctx).Info("DomainKey L1 deleted from OpenKCM", "l1KeyID", dk.Status.L1KeyID)
