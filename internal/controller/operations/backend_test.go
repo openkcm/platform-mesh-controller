@@ -36,7 +36,7 @@ type testBackend struct {
 	getTenantCalls    []string
 	deleteTenantCalls []string
 
-	// noDelete makes DeleteTenant and DeleteKey answer like the Krypton client does.
+	// noDelete makes DeleteTenant answer like the Krypton client does.
 	noDelete     bool
 	noSuspend    bool
 	deleteKeyErr error
@@ -126,12 +126,8 @@ func (f *testBackend) GetKey(_ context.Context, id string) (*openkcmapi.GetKeyRe
 func (f *testBackend) DeleteKey(_ context.Context, id string) error {
 	f.mu.Lock()
 	f.deleteKeyCalls = append(f.deleteKeyCalls, id)
-	noDelete := f.noDelete
 	deleteKeyErr := f.deleteKeyErr
 	f.mu.Unlock()
-	if noDelete {
-		return errors.ErrUnsupported
-	}
 	return deleteKeyErr
 }
 func (f *testBackend) ActivateKey(_ context.Context, id string) (*openkcmapi.ActivateKeyResponse, error) {

@@ -18,7 +18,6 @@ package kryptongrpc
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 
@@ -157,9 +156,26 @@ func (b *Backend) SuspendKey(ctx context.Context, id string) (*openkcmapi.Activa
 	return resp, nil
 }
 
-// TODO: Krypton has no key-delete RPC yet, so report unsupported and let the reconciler drop the finalizer.
-func (b *Backend) DeleteKey(_ context.Context, id string) error {
-	return fmt.Errorf("DeleteKey %s: %w", id, errors.ErrUnsupported)
+func (b *Backend) DeleteKey(ctx context.Context, id string) error {
+	return destroyKey(ctx, b.keys, id)
+}
+
+// destroyKey treats a key Krypton does not know, e.g. from a tenant registered before Krypton, as already gone.
+func destroyKey(ctx context.Context, keys *KeyClient, id string) error {
+	tenantID, keyID, err := unpackKeyID(id)
+	if err != nil {
+		return err
+	}
+	got, err := keys.GetKey(ctx, keyID, tenantID)
+	switch {
+	case openkcmapi.IsNotFound(err):
+		return nil
+	case err != nil:
+		return err
+	case got.LifecycleState == string(shared.LifecycleDestroyed):
+		return nil
+	}
+	return keys.DestroyKey(ctx, keyID, tenantID)
 }
 
 func (b *Backend) CreateDEK(
@@ -191,9 +207,8 @@ func (b *Backend) GetDEK(ctx context.Context, id string) (*openkcmapi.GetDEKResp
 	}, nil
 }
 
-// TODO: Krypton has no key-delete RPC yet, so report unsupported and let the reconciler drop the finalizer.
-func (b *Backend) DeleteDEK(_ context.Context, id string) error {
-	return fmt.Errorf("DeleteDEK %s: %w", id, errors.ErrUnsupported)
+func (b *Backend) DeleteDEK(ctx context.Context, id string) error {
+	return destroyKey(ctx, b.keys, id)
 }
 
 // ensureRoot returns the tenant's active root, announcing and activating the

@@ -362,27 +362,22 @@ var _ = Describe("ServiceKeyReconciler", func() {
 		Expect(ready.Reason).To(Equal("AwaitingTenant"))
 	})
 
-	DescribeTable("drops the finalizer once the backend has dealt with the key",
-		func(noDelete bool) {
-			// given
-			newServiceKeyTenant(true)
-			newServiceKeyParent(shared.LifecycleActive)
-			serviceKey := newServiceKey()
-			drive(reconciler, serviceKey, 3)
-			backend.noDelete = noDelete
+	It("drops the finalizer once the backend has deleted the key", func() {
+		// given
+		newServiceKeyTenant(true)
+		newServiceKeyParent(shared.LifecycleActive)
+		serviceKey := newServiceKey()
+		drive(reconciler, serviceKey, 3)
 
-			// when
-			Expect(k8sClient.Delete(ctx, reloadServiceKey())).To(Succeed())
-			drive(reconciler, serviceKey, 1)
+		// when
+		Expect(k8sClient.Delete(ctx, reloadServiceKey())).To(Succeed())
+		drive(reconciler, serviceKey, 1)
 
-			// then
-			Expect(backend.deleteKeyCalls).To(ConsistOf(testKeyID))
-			err := k8sClient.Get(ctx, client.ObjectKeyFromObject(serviceKey), &operationsv1alpha1.ServiceKey{})
-			Expect(apierrors.IsNotFound(err)).To(BeTrue())
-		},
-		Entry("the backend deletes it", false),
-		Entry("the backend cannot delete keys", true),
-	)
+		// then
+		Expect(backend.deleteKeyCalls).To(ConsistOf(testKeyID))
+		err := k8sClient.Get(ctx, client.ObjectKeyFromObject(serviceKey), &operationsv1alpha1.ServiceKey{})
+		Expect(apierrors.IsNotFound(err)).To(BeTrue())
+	})
 
 	It("keeps the finalizer while the backend fails to delete the key", func() {
 		// given
@@ -398,7 +393,11 @@ var _ = Describe("ServiceKeyReconciler", func() {
 
 		// then
 		Expect(err).To(HaveOccurred())
-		Expect(reloadServiceKey().Finalizers).NotTo(BeEmpty())
+		reloaded := reloadServiceKey()
+		Expect(reloaded.Finalizers).NotTo(BeEmpty())
+		ready := meta.FindStatusCondition(reloaded.Status.Conditions, operations.ReadyType)
+		Expect(ready).NotTo(BeNil())
+		Expect(ready.Reason).To(Equal("DeleteFailed"))
 	})
 })
 

@@ -303,27 +303,22 @@ var _ = Describe("DataEncryptionKeyReconciler", func() {
 		Expect(ready.Reason).To(Equal("LifecycleTransitionFailed"))
 	})
 
-	DescribeTable("drops the finalizer once the backend has dealt with the key",
-		func(noDelete bool) {
-			// given
-			newDataEncryptionKeyReconciliationTenant(true)
-			newActiveServiceKeyForDataEncryptionKeyReconciliation()
-			dataEncryptionKey := newDataEncryptionKeyForReconciliation()
-			drive(reconciler, dataEncryptionKey, 3)
-			backend.noDelete = noDelete
+	It("drops the finalizer once the backend has deleted the key", func() {
+		// given
+		newDataEncryptionKeyReconciliationTenant(true)
+		newActiveServiceKeyForDataEncryptionKeyReconciliation()
+		dataEncryptionKey := newDataEncryptionKeyForReconciliation()
+		drive(reconciler, dataEncryptionKey, 3)
 
-			// when
-			Expect(k8sClient.Delete(ctx, reloadDataEncryptionKey(dataEncryptionKey))).To(Succeed())
-			drive(reconciler, dataEncryptionKey, 1)
+		// when
+		Expect(k8sClient.Delete(ctx, reloadDataEncryptionKey(dataEncryptionKey))).To(Succeed())
+		drive(reconciler, dataEncryptionKey, 1)
 
-			// then
-			Expect(backend.deleteKeyCalls).To(ConsistOf(provisionedDataEncryptionKeyID))
-			err := k8sClient.Get(ctx, client.ObjectKeyFromObject(dataEncryptionKey), &operationsv1alpha1.DataEncryptionKey{})
-			Expect(apierrors.IsNotFound(err)).To(BeTrue())
-		},
-		Entry("the backend deletes it", false),
-		Entry("the backend cannot delete keys", true),
-	)
+		// then
+		Expect(backend.deleteKeyCalls).To(ConsistOf(provisionedDataEncryptionKeyID))
+		err := k8sClient.Get(ctx, client.ObjectKeyFromObject(dataEncryptionKey), &operationsv1alpha1.DataEncryptionKey{})
+		Expect(apierrors.IsNotFound(err)).To(BeTrue())
+	})
 
 	It("keeps the finalizer while the backend fails to delete the key", func() {
 		// given
@@ -339,7 +334,11 @@ var _ = Describe("DataEncryptionKeyReconciler", func() {
 
 		// then
 		Expect(err).To(HaveOccurred())
-		Expect(reloadDataEncryptionKey(dataEncryptionKey).Finalizers).NotTo(BeEmpty())
+		reloaded := reloadDataEncryptionKey(dataEncryptionKey)
+		Expect(reloaded.Finalizers).NotTo(BeEmpty())
+		ready := meta.FindStatusCondition(reloaded.Status.Conditions, operations.ReadyType)
+		Expect(ready).NotTo(BeNil())
+		Expect(ready.Reason).To(Equal("DeleteFailed"))
 	})
 })
 

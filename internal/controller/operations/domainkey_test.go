@@ -17,6 +17,7 @@ limitations under the License.
 package operations_test
 
 import (
+	"errors"
 	"fmt"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -270,21 +271,24 @@ var _ = Describe("DomainKeyReconciler", func() {
 		Expect(ready.Reason).To(Equal("RootKeyResolutionFailed"))
 	})
 
-	It("drops the finalizer when the backend cannot delete the key", func() {
+	It("keeps the finalizer and reports DeleteFailed when the backend cannot delete the key", func() {
+		// given
 		ensureRegisteredTenant()
 		dk := newDomainKey("")
 		drive(reconciler, dk, 4)
 		Expect(reloadDomainKey(dk.Name).Status.CryptoState.ID).NotTo(BeEmpty())
+		backend.deleteKeyErr = errors.New("backend unavailable")
 
-		backend.noDelete = true
+		// when
 		Expect(k8sClient.Delete(ctx, reloadDomainKey(dk.Name))).To(Succeed())
+		_, err := reconciler.Reconcile(ctx, requestFor(dk))
 
-		drive(reconciler, dk, 1)
-
-		Expect(backend.deleteKeyCalls).NotTo(BeEmpty(),
-			"the reconciler must still attempt the upstream delete")
-		err := k8sClient.Get(ctx, types.NamespacedName{Name: dk.Name, Namespace: domainKeyNamespace}, &operationsv1alpha1.DomainKey{})
-		Expect(apierrors.IsNotFound(err)).To(BeTrue(),
-			"the finalizer must be dropped so the CR is reaped even though Krypton cannot delete the key")
+		// then
+		Expect(err).To(HaveOccurred())
+		reloaded := reloadDomainKey(dk.Name)
+		Expect(reloaded.Finalizers).NotTo(BeEmpty())
+		ready := meta.FindStatusCondition(reloaded.Status.Conditions, operations.ReadyType)
+		Expect(ready).NotTo(BeNil())
+		Expect(ready.Reason).To(Equal("DeleteFailed"))
 	})
 })

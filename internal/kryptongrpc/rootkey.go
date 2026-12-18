@@ -140,8 +140,29 @@ func (b *RootKeyBackend) RemoveProvider(_ context.Context, id string) error {
 	return fmt.Errorf("RemoveProvider %s: %w", id, errors.ErrUnsupported)
 }
 
-func (b *RootKeyBackend) DeleteRootKey(_ context.Context, id string) error {
-	return fmt.Errorf("DeleteRootKey %s: %w", id, errors.ErrUnsupported)
+func (b *RootKeyBackend) DeleteRootKey(ctx context.Context, id string) error {
+	if err := destroyKey(ctx, b.keys, id); err != nil {
+		return err
+	}
+	return b.dropProviderCredentials(ctx, id)
+}
+
+func (b *RootKeyBackend) dropProviderCredentials(ctx context.Context, id string) error {
+	tenantID, keyID, err := unpackKeyID(id)
+	if err != nil {
+		return err
+	}
+	_, err = b.providers.RemoveProvider(ctx, &kryptonrootkey.RemoveProviderRequest{
+		TenantId: tenantID,
+		KeyId:    keyID,
+	})
+	if err == nil {
+		return nil
+	}
+	if err = translate("RemoveProvider", err); openkcmapi.IsNotFound(err) {
+		return nil
+	}
+	return err
 }
 
 func kryptonProvider(req openkcmapi.CreateProviderRequest) (*kryptonrootkey.Provider, error) {
