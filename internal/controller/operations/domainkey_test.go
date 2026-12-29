@@ -120,6 +120,13 @@ func newDomainKey(rootKeyName string) *operationsv1alpha1.DomainKey {
 	return dk
 }
 
+func requestActivation(dk *operationsv1alpha1.DomainKey) {
+	GinkgoHelper()
+	reloaded := reloadDomainKey(dk.Name)
+	reloaded.Spec.Activate = true
+	Expect(k8sClient.Update(ctx, reloaded)).To(Succeed())
+}
+
 func reloadDomainKey(name string) *operationsv1alpha1.DomainKey {
 	GinkgoHelper()
 	dk := &operationsv1alpha1.DomainKey{}
@@ -234,10 +241,11 @@ var _ = Describe("DomainKeyReconciler", func() {
 		Expect(ready.Reason).To(Equal("Unconfigured"))
 	})
 
-	It("activates the L2 once its L1 is active", func() {
+	It("activates the L2 once asked and its L1 is active", func() {
 		ensureRegisteredTenant()
 		backend.l1Lifecycle = shared.LifecycleActive
 		dk := newDomainKey("")
+		requestActivation(dk)
 
 		drive(reconciler, dk, 4)
 

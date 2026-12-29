@@ -42,8 +42,9 @@ const (
 	dataEncryptionKeyNamePrefix = "dataencryptionkey:"
 )
 
-// DataEncryptionKeyReconciler reconciles a DataEncryptionKey (L4). Requires
-// the parent ServiceKey to be at lifecycleState=Active before provisioning.
+// DataEncryptionKeyReconciler reconciles a DataEncryptionKey (L4). It
+// registers the key as soon as its parent ServiceKey is registered, and
+// activates it once that ServiceKey is Active.
 type DataEncryptionKeyReconciler struct {
 	APIClient        DataEncryptionKeyBackend
 	Manager          mcmanager.Manager
@@ -53,7 +54,7 @@ type DataEncryptionKeyReconciler struct {
 // +kubebuilder:rbac:groups=operations.openkcm.io,resources=dataencryptionkeys,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=operations.openkcm.io,resources=dataencryptionkeys/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=operations.openkcm.io,resources=dataencryptionkeys/finalizers,verbs=update
-// +kubebuilder:rbac:groups=operations.openkcm.io,resources=servicekeys,verbs=get
+// +kubebuilder:rbac:groups=operations.openkcm.io,resources=servicekeys,verbs=get;list;watch
 // +kubebuilder:rbac:groups=operations.openkcm.io,resources=tenants,verbs=get
 
 func (r *DataEncryptionKeyReconciler) Reconcile(ctx context.Context, req mcreconcile.Request) (ctrl.Result, error) {
@@ -109,16 +110,11 @@ func (r *DataEncryptionKeyReconciler) Reconcile(ctx context.Context, req mcrecon
 		return ctrl.Result{}, nil
 	}
 
-	// Initial provisioning still requires an Active parent.
-	if serviceKeyState != shared.LifecycleActive &&
-		(dek.Status.CryptoState == nil || dek.Status.CryptoState.ID == "") {
-		logger.Info("Parent ServiceKey not yet active, requeuing", "serviceKey", sk.Name)
-		r.setFailed(ctx, cl, dek, "ServiceKeyNotActive",
-			fmt.Sprintf("Parent ServiceKey %q is not Active (state=%q)", sk.Name, serviceKeyState))
-		return ctrl.Result{RequeueAfter: pollInterval}, nil
-	}
-
-	if dek.Status.CryptoState == nil || dek.Status.CryptoState.ID == "" {
+	if !hasKeyID(dek.Status.CryptoState) {
+		if !hasKeyID(sk.Status.CryptoState) {
+			return ctrl.Result{}, r.setPendingCondition(ctx, cl, dek, reasonServiceKeyNotActive,
+				fmt.Sprintf("Waiting for ServiceKey %q to be registered in the backend", sk.Name))
+		}
 		return r.createDataEncryptionKey(ctx, cl, dek, sk)
 	}
 
@@ -126,25 +122,36 @@ func (r *DataEncryptionKeyReconciler) Reconcile(ctx context.Context, req mcrecon
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	if resp.ProcessingState != processingStateReady {
+	switch resp.ProcessingState {
+	case processingStateReady:
+	case processingStateFailed:
+		r.setFailed(ctx, cl, dek, reasonKeyProcessingFailed,
+			"The backend failed to process the DataEncryptionKey; see its log.")
+		return ctrl.Result{RequeueAfter: pollInterval}, nil
+	default:
 		return ctrl.Result{RequeueAfter: pollInterval}, nil
 	}
 	if resp.LifecycleState != "" {
 		dek.Status.CryptoState.LifecycleState = shared.LifecycleState(resp.LifecycleState)
 	}
 
+	if waitsForParent(dek.Status.CryptoState.LifecycleState, dek.Spec.Lifecycle, serviceKeyState) {
+		return ctrl.Result{}, r.setPendingCondition(ctx, cl, dek, reasonServiceKeyNotActive,
+			fmt.Sprintf("Registered in the backend; activated once ServiceKey %q is Active", sk.Name))
+	}
+
+	version := resp.Version
 	if dek.Status.CryptoState.LifecycleState == shared.LifecyclePreActive && desired == shared.LifecycleActive {
 		activateResp, err := r.APIClient.ActivateKey(ctx, dek.Status.CryptoState.ID)
 		if err != nil {
 			return ctrl.Result{}, err
 		}
-		logger.Info("DataEncryptionKey activated", "dekID", dek.Status.CryptoState.ID)
-		now := metav1.Now()
+		if !activationDone(activateResp) {
+			return ctrl.Result{RequeueAfter: pollInterval}, r.setPendingCondition(ctx, cl, dek, reasonActivating,
+				"Activation requested; waiting for the backend to generate the key material and store it.")
+		}
 		dek.Status.CryptoState.LifecycleState = shared.LifecycleState(activateResp.LifecycleState)
-		dek.Status.CryptoState.Version = activateResp.Version
-		dek.Status.CryptoState.LastRotatedAt = &now
-		dek.Status.ReconciliationStatus.LastTransitionTime = &now
-		dek.Status.ReconciliationStatus.Message = "Data Encryption Key generated natively."
+		version = activateResp.Version
 	}
 
 	// Lifecycle reconcile (Active ⇄ Suspended). DEK has no downstream
@@ -165,6 +172,10 @@ func (r *DataEncryptionKeyReconciler) Reconcile(ctx context.Context, req mcrecon
 	}
 	switch dek.Status.CryptoState.LifecycleState {
 	case shared.LifecycleActive:
+		if dataEncryptionKeyState == shared.LifecyclePreActive {
+			logger.Info("DataEncryptionKey activated", "dekID", dek.Status.CryptoState.ID)
+			recordDataEncryptionKeyActivation(dek, version)
+		}
 		meta.SetStatusCondition(&dek.Status.Conditions, metav1.Condition{
 			Type:               readyType,
 			Status:             metav1.ConditionTrue,
@@ -193,6 +204,18 @@ func (r *DataEncryptionKeyReconciler) Reconcile(ctx context.Context, req mcrecon
 		return ctrl.Result{}, err
 	}
 	return ctrl.Result{}, nil
+}
+
+func recordDataEncryptionKeyActivation(dek *operationsv1alpha1.DataEncryptionKey, version int32) {
+	now := metav1.Now()
+	dek.Status.CryptoState.Version = version
+	dek.Status.CryptoState.LastRotatedAt = &now
+	dek.Status.ReconciliationStatus = &shared.ReconciliationStatus{
+		Success:            true,
+		Message:            "Data Encryption Key generated natively.",
+		InternalKeyID:      dek.Status.CryptoState.ID,
+		LastTransitionTime: &now,
+	}
 }
 
 func (r *DataEncryptionKeyReconciler) createDataEncryptionKey(
@@ -281,6 +304,37 @@ func (r *DataEncryptionKeyReconciler) handleDeletion(ctx context.Context, cl cli
 	return ctrl.Result{}, nil
 }
 
+func (r *DataEncryptionKeyReconciler) setPendingCondition(
+	ctx context.Context, cl client.Client, dek *operationsv1alpha1.DataEncryptionKey, reason, message string,
+) error {
+	changed := meta.SetStatusCondition(&dek.Status.Conditions, metav1.Condition{
+		Type:               readyType,
+		Status:             metav1.ConditionFalse,
+		Reason:             reason,
+		Message:            message,
+		ObservedGeneration: dek.Generation,
+	})
+	if dek.Status.ReconciliationStatus == nil || !dek.Status.ReconciliationStatus.Success ||
+		dek.Status.ReconciliationStatus.Message != message {
+		now := metav1.Now()
+		dek.Status.ReconciliationStatus = &shared.ReconciliationStatus{
+			Success:            true,
+			Message:            message,
+			InternalKeyID:      backendKeyID(dek.Status.CryptoState),
+			LastTransitionTime: &now,
+		}
+		changed = true
+	}
+	if dek.Status.ObservedGeneration != dek.Generation {
+		dek.Status.ObservedGeneration = dek.Generation
+		changed = true
+	}
+	if !changed {
+		return nil
+	}
+	return cl.Status().Update(ctx, dek)
+}
+
 func (r *DataEncryptionKeyReconciler) setFailed(ctx context.Context, cl client.Client, dek *operationsv1alpha1.DataEncryptionKey, reason, message string) {
 	now := metav1.Now()
 	dek.Status.ReconciliationStatus = &shared.ReconciliationStatus{
@@ -305,6 +359,8 @@ func (r *DataEncryptionKeyReconciler) SetupWithManager(mgr mcmanager.Manager) er
 	return mcbuilder.ControllerManagedBy(mgr).
 		Named("operations-dataencryptionkey").
 		For(&operationsv1alpha1.DataEncryptionKey{}).
+		Watches(&operationsv1alpha1.ServiceKey{}, enqueueChildren(dataEncryptionKeysUnder),
+			mcbuilder.WithPredicates(parentStateChanged)).
 		Complete(r)
 }
 

@@ -243,6 +243,35 @@ var _ = Describe("DataEncryptionKeyReconciler", func() {
 		Expect(meta.IsStatusConditionTrue(reloaded.Status.Conditions, operations.ReadyType)).To(BeTrue())
 	})
 
+	It("records the activation once the backend has finished it", func() {
+		// given
+		newDataEncryptionKeyReconciliationTenant(true)
+		newActiveServiceKeyForDataEncryptionKeyReconciliation()
+		dataEncryptionKey := newDataEncryptionKeyForReconciliation()
+		backend.asyncActivation = true
+
+		// when
+		drive(reconciler, dataEncryptionKey, 4)
+
+		// then
+		pending := reloadDataEncryptionKey(dataEncryptionKey).Status
+		Expect(meta.FindStatusCondition(pending.Conditions, operations.ReadyType).Reason).To(Equal("Activating"))
+		Expect(pending.ReconciliationStatus.InternalKeyID).To(Equal(provisionedDataEncryptionKeyID))
+		Expect(pending.CryptoState.LastRotatedAt).To(BeNil())
+
+		// when
+		backend.finishActivation()
+		drive(reconciler, dataEncryptionKey, 1)
+
+		// then
+		active := reloadDataEncryptionKey(dataEncryptionKey).Status
+		Expect(backend.activateKeyCalls).To(HaveLen(1))
+		Expect(meta.IsStatusConditionTrue(active.Conditions, operations.ReadyType)).To(BeTrue())
+		Expect(active.ReconciliationStatus.Message).To(Equal("Data Encryption Key generated natively."))
+		Expect(active.ReconciliationStatus.InternalKeyID).To(Equal(provisionedDataEncryptionKeyID))
+		Expect(active.CryptoState.LastRotatedAt).NotTo(BeNil())
+	})
+
 	It("keeps the key pre-active while it should be suspended", func() {
 		// given
 		newDataEncryptionKeyReconciliationTenant(true)
@@ -315,6 +344,27 @@ var _ = Describe("DataEncryptionKeyReconciler", func() {
 		serviceKeys := &operationsv1alpha1.ServiceKeyList{}
 		Expect(k8sClient.List(ctx, serviceKeys, client.InNamespace(dataEncryptionKeyReconciliationNamespace))).To(Succeed())
 		Expect(serviceKeys.Items).To(BeEmpty())
+		ready := meta.FindStatusCondition(reloadDataEncryptionKey(dataEncryptionKey).Status.Conditions, operations.ReadyType)
+		Expect(ready.Reason).To(Equal("ServiceKeyNotFound"))
+	})
+
+	It("does not bring back a deleted service key under a registered key", func() {
+		// given
+		newDataEncryptionKeyReconciliationTenant(true)
+		newActiveServiceKeyForDataEncryptionKeyReconciliation()
+		dataEncryptionKey := newDataEncryptionKeyForReconciliation()
+		drive(reconciler, dataEncryptionKey, 4)
+		serviceKey := &operationsv1alpha1.ServiceKey{}
+		serviceKey.Name = dataEncryptionKeyServiceKeyName
+		serviceKey.Namespace = dataEncryptionKeyReconciliationNamespace
+		Expect(k8sClient.Delete(ctx, serviceKey)).To(Succeed())
+
+		// when
+		drive(reconciler, dataEncryptionKey, 1)
+
+		// then
+		err := k8sClient.Get(ctx, client.ObjectKeyFromObject(serviceKey), serviceKey)
+		Expect(apierrors.IsNotFound(err)).To(BeTrue())
 		ready := meta.FindStatusCondition(reloadDataEncryptionKey(dataEncryptionKey).Status.Conditions, operations.ReadyType)
 		Expect(ready.Reason).To(Equal("ServiceKeyNotFound"))
 	})

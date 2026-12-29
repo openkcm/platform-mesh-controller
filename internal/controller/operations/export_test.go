@@ -42,6 +42,7 @@ var (
 	FindEarlierDomainKey           = (*DomainKeyReconciler).findEarlierDomainKey
 	InstanceDomainKeyTakenBy       = instanceDomainKeyTakenBy
 	IsOperationsAPIBinding         = isOperationsAPIBinding
+	ParentStateChanged             = parentStateChanged
 	ResolvePrimaryRootKey          = (*DomainKeyReconciler).resolvePrimaryRootKey
 	ResolveTenantID                = resolveTenantID
 	RootKeyResolutionFailureResult = rootKeyResolutionFailureResult

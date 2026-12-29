@@ -25,6 +25,7 @@ import (
 	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/cluster"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
@@ -46,12 +47,21 @@ const (
 // so a cache-backed reader would never sync.
 func newTestManager() mcmanager.Manager {
 	GinkgoHelper()
+	return newInterceptedTestManager(interceptor.Funcs{})
+}
+
+func newInterceptedTestManager(funcs interceptor.Funcs) mcmanager.Manager {
+	GinkgoHelper()
 
 	cl, err := cluster.New(cfg, func(o *cluster.Options) {
 		o.Scheme = scheme.Scheme
 		o.NewClient = func(c *rest.Config, opts client.Options) (client.Client, error) {
 			opts.Cache = nil
-			return client.New(c, opts)
+			cl, err := client.NewWithWatch(c, opts)
+			if err != nil {
+				return nil, err
+			}
+			return interceptor.NewClient(cl, funcs), nil
 		}
 	})
 	Expect(err).NotTo(HaveOccurred())

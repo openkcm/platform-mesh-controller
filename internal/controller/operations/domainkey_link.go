@@ -44,6 +44,7 @@ const (
 	reasonChangeUnsupported       = "Unsupported"
 	reasonRootKeyProcessingFailed = "RootKeyProcessingFailed"
 
+	reasonAwaitingActivation        = "AwaitingActivation"
 	reasonAwaitingRootKeyActivation = "AwaitingRootKeyActivation"
 	reasonActivating                = "Activating"
 	processingStateFailed           = "failed"
@@ -140,7 +141,6 @@ func (r *DomainKeyReconciler) syncRootKeyLink(
 		create = replace
 	}
 
-	lifecycleState := l1.LifecycleState
 	if create {
 		if replace {
 			if err := linker.RemoveProvider(ctx, dk.Status.L1KeyID); err != nil {
@@ -168,20 +168,11 @@ func (r *DomainKeyReconciler) syncRootKeyLink(
 		}
 		logger.Info("The backend accepted the root key provider; the L1 is linked",
 			"rootKey", ref.Kind+"/"+ref.Name, "lifecycle", linked.LifecycleState)
-		lifecycleState = linked.LifecycleState
 		setRootKeyLinked(dk, metav1.ConditionTrue, reasonLinked, linkedMessage)
 		clearRootKeyChange(dk)
 		if err := cl.Status().Update(ctx, dk); err != nil {
 			return ctrl.Result{}, true, err
 		}
-	}
-
-	if lifecycleState == string(shared.LifecyclePreActive) {
-		logger.Info("Asking the backend to activate the L1 (an asynchronous job)")
-		if _, err := linker.ActivateKey(ctx, dk.Status.L1KeyID); err != nil {
-			return ctrl.Result{}, true, err
-		}
-		logger.Info("The backend accepted the L1 activation job")
 	}
 
 	if recorded != nil && recorded.Message == linkedMessage {

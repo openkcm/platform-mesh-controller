@@ -127,13 +127,13 @@ func (b *kryptonLikeBackend) ActivateKey(_ context.Context, id string) (*openkcm
 			return nil, err
 		}
 		b.l1Activations = append(b.l1Activations, id)
-		b.l1Lifecycle, b.l1Processing = shared.LifecycleActive, "pending"
+		b.l1Lifecycle, b.l1Processing = shared.LifecycleActive, testProcessingPending
 		return &openkcmapi.ActivateKeyResponse{
 			ID: id, LifecycleState: string(b.l1Lifecycle), ProcessingState: b.l1Processing,
 		}, nil
 	}
 	b.l2Activations = append(b.l2Activations, id)
-	b.l2Lifecycle, b.l2Processing = shared.LifecycleActive, "pending"
+	b.l2Lifecycle, b.l2Processing = shared.LifecycleActive, testProcessingPending
 	return &openkcmapi.ActivateKeyResponse{
 		ID: id, LifecycleState: string(b.l2Lifecycle), ProcessingState: b.l2Processing,
 	}, nil
@@ -215,7 +215,7 @@ var _ = Describe("DomainKeyReconciler linking through a backend that reports no 
 		cleanupDomainKeyObject(&operationsv1alpha1.Tenant{}, testAccountName)
 	})
 
-	It("binds the provider once, activates the L1 and waits for it before the L2", func() {
+	It("binds the provider once, activates the L1 only when asked and waits for it before the L2", func() {
 		root := newRootKeyWithCredentials()
 		dk := newDomainKey(root.Name)
 
@@ -230,8 +230,7 @@ var _ = Describe("DomainKeyReconciler linking through a backend that reports no 
 			openkcmapi.AWSConfigKeyARN:  "arn:aws:kms:eu-central-1:000000000000:key/abc",
 			openkcmapi.AWSConfigRoleARN: "arn:aws:iam::000000000000:role/r",
 		}))
-		Expect(backend.l1Activations).To(HaveLen(1))
-		Expect(backend.l2Activations).To(BeEmpty())
+		Expect(backend.l1Activations).To(BeEmpty())
 
 		reloaded := reloadDomainKey(dk.Name)
 		linked := condition(reloaded, "RootKeyLinked")
@@ -240,7 +239,14 @@ var _ = Describe("DomainKeyReconciler linking through a backend that reports no 
 		ready := condition(reloaded, operations.ReadyType)
 		Expect(ready).NotTo(BeNil())
 		Expect(ready.Status).To(Equal(metav1.ConditionFalse))
-		Expect(ready.Reason).To(Equal("AwaitingRootKeyActivation"))
+		Expect(ready.Reason).To(Equal("AwaitingActivation"))
+
+		requestActivation(dk)
+		drive(reconciler, dk, 4)
+
+		Expect(backend.l1Activations).To(HaveLen(1))
+		Expect(backend.l2Activations).To(BeEmpty())
+		Expect(condition(reloadDomainKey(dk.Name), operations.ReadyType).Reason).To(Equal("AwaitingRootKeyActivation"))
 	})
 
 	It("binds an OIDC root key with its client credentials", func() {
@@ -292,6 +298,7 @@ var _ = Describe("DomainKeyReconciler linking through a backend that reports no 
 	It("activates the L2 once the L1 is active, and never binds the provider again", func() {
 		root := newRootKeyWithCredentials()
 		dk := newDomainKey(root.Name)
+		requestActivation(dk)
 		drive(reconciler, dk, 6)
 
 		backend.completeL1()
@@ -320,6 +327,7 @@ var _ = Describe("DomainKeyReconciler linking through a backend that reports no 
 	It("keeps the link it has made when the L1 activation fails right after it", func() {
 		root := newRootKeyWithCredentials()
 		dk := newDomainKey(root.Name)
+		requestActivation(dk)
 		drive(reconciler, dk, 2)
 		backend.l1ActivateErr = errors.New("krypton unavailable")
 

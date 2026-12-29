@@ -17,6 +17,7 @@ limitations under the License.
 package operations_test
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"sync"
@@ -42,6 +43,10 @@ type testBackend struct {
 	deleteKeyErr error
 	keyLifecycle shared.LifecycleState
 
+	// asyncActivation makes ActivateKey answer like Krypton does: active at once, completed later.
+	asyncActivation bool
+	keyProcessing   string
+
 	createKeyCalls     []openkcmapi.CreateKeyRequest
 	createRootKeyCalls []openkcmapi.CreateRootKeyRequest
 	l1Lifecycle        shared.LifecycleState
@@ -56,6 +61,8 @@ type testBackend struct {
 
 // testKeyID is what the test backend hands back for a created key.
 const testKeyID = "key-uuid"
+
+const testProcessingPending = "pending"
 
 const testL1KeyID = "l1-uuid"
 
@@ -116,10 +123,11 @@ func (f *testBackend) CreateKey(
 func (f *testBackend) GetKey(_ context.Context, id string) (*openkcmapi.GetKeyResponse, error) {
 	f.mu.Lock()
 	lifecycle := f.keyLifecycle
+	processing := cmp.Or(f.keyProcessing, openkcmapi.ProcessingStateReady)
 	f.mu.Unlock()
 	return &openkcmapi.GetKeyResponse{
 		ID:              id,
-		ProcessingState: openkcmapi.ProcessingStateReady,
+		ProcessingState: processing,
 		LifecycleState:  string(lifecycle),
 	}, nil
 }
@@ -132,13 +140,27 @@ func (f *testBackend) DeleteKey(_ context.Context, id string) error {
 }
 func (f *testBackend) ActivateKey(_ context.Context, id string) (*openkcmapi.ActivateKeyResponse, error) {
 	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.activateKeyCalls = append(f.activateKeyCalls, id)
-	f.mu.Unlock()
+	if f.asyncActivation {
+		f.keyLifecycle = shared.LifecycleActive
+		f.keyProcessing = testProcessingPending
+		return &openkcmapi.ActivateKeyResponse{
+			ID:              id,
+			LifecycleState:  string(shared.LifecycleActive),
+			ProcessingState: testProcessingPending,
+		}, nil
+	}
 	return &openkcmapi.ActivateKeyResponse{
 		ID:             id,
 		LifecycleState: string(shared.LifecycleActive),
 		Version:        1,
 	}, nil
+}
+func (f *testBackend) finishActivation() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.keyProcessing = openkcmapi.ProcessingStateReady
 }
 func (f *testBackend) SuspendKey(_ context.Context, id string) (*openkcmapi.ActivateKeyResponse, error) {
 	f.mu.Lock()

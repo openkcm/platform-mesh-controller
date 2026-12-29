@@ -1656,6 +1656,13 @@ spec:
         spec:
           description: spec defines the desired state of DomainKey
           properties:
+            activate:
+              description: 'Activate requests the activation of the DomainKey once its root key is
+
+                linked: its L1 and L2, and then every ServiceKey and DataEncryptionKey
+
+                under it. Activation cannot be undone.'
+              type: boolean
             fallbackRootKeyRefs:
               description: 'FallbackRootKeyRefs is an optional list of fallback L1 references
 
@@ -1756,6 +1763,9 @@ spec:
           - tenantNameRef
           - type
           type: object
+          x-kubernetes-validations:
+          - message: activate cannot be undone
+            rule: '!has(oldSelf.activate) || !oldSelf.activate || (has(self.activate) && self.activate)'
         status:
           description: status defines the observed state of DomainKey
           properties:

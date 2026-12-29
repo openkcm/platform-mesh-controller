@@ -68,7 +68,7 @@ func TestRootKeyLifecycleEndpoints(t *testing.T) {
 	require.Error(t, err, "activate destroyed key")
 }
 
-func TestDEKRequiresActiveServiceKey(t *testing.T) {
+func TestDEKActivationRequiresActiveServiceKey(t *testing.T) {
 	client := startTestServer(t)
 	ctx := t.Context()
 
@@ -99,26 +99,24 @@ func TestDEKRequiresActiveServiceKey(t *testing.T) {
 	})
 	require.NoError(t, err, "create L3")
 
-	_, err = client.CreateDEK(ctx, openkcmapi.CreateDEKRequest{
-		TenantID:     tenant.ID,
-		ServiceKeyID: service.ID,
-		Name:         "workload",
-	})
-	require.Error(t, err, "create DEK under inactive L3")
-	var apiErr *openkcmapi.APIError
-	require.ErrorAs(t, err, &apiErr, "create DEK under inactive L3, want parent_not_active APIError")
-	require.Equal(t, "parent_not_active", apiErr.Code, "create DEK under inactive L3 error code")
-
-	_, err = client.ActivateKey(ctx, service.ID)
-	require.NoError(t, err, "activate L3")
 	dek, err := client.CreateDEK(ctx, openkcmapi.CreateDEKRequest{
 		TenantID:       tenant.ID,
 		ServiceKeyID:   service.ID,
 		Name:           "workload",
 		KMIPAttributes: map[string]string{"purpose": "test"},
 	})
-	require.NoError(t, err, "create DEK")
+	require.NoError(t, err, "create DEK under inactive L3")
 	require.Equal(t, mockapi.LifecyclePreActive, dek.LifecycleState, "new DEK lifecycle")
+
+	_, err = client.ActivateKey(ctx, dek.ID)
+	var apiErr *openkcmapi.APIError
+	require.ErrorAs(t, err, &apiErr, "activate DEK under inactive L3, want parent_not_usable APIError")
+	require.Equal(t, "parent_not_usable", apiErr.Code, "activate DEK under inactive L3 error code")
+
+	_, err = client.ActivateKey(ctx, service.ID)
+	require.NoError(t, err, "activate L3")
+	_, err = client.ActivateKey(ctx, dek.ID)
+	require.NoError(t, err, "activate DEK")
 }
 
 func TestCreateProviderAcceptsAWSWebIdentity(t *testing.T) {

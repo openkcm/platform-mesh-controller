@@ -17,6 +17,7 @@ limitations under the License.
 package operations_test
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
@@ -32,6 +33,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	operationsv1alpha1 "github.com/openkcm/platform-mesh-controller/api/operations/v1alpha1"
 	"github.com/openkcm/platform-mesh-controller/api/shared"
@@ -214,6 +216,35 @@ var _ = Describe("ServiceKeyReconciler", func() {
 		Expect(meta.IsStatusConditionTrue(reloaded.Status.Conditions, operations.ReadyType)).To(BeTrue())
 	})
 
+	It("records the activation once the backend has finished it", func() {
+		// given
+		newServiceKeyTenant(true)
+		newServiceKeyParent(shared.LifecycleActive)
+		serviceKey := newServiceKey()
+		backend.asyncActivation = true
+
+		// when
+		drive(reconciler, serviceKey, 4)
+
+		// then
+		pending := reloadServiceKey().Status
+		Expect(meta.FindStatusCondition(pending.Conditions, operations.ReadyType).Reason).To(Equal("Activating"))
+		Expect(pending.ReconciliationStatus.InternalKeyID).To(Equal(testKeyID))
+		Expect(pending.CryptoState.LastRotatedAt).To(BeNil())
+
+		// when
+		backend.finishActivation()
+		drive(reconciler, serviceKey, 1)
+
+		// then
+		active := reloadServiceKey().Status
+		Expect(backend.activateKeyCalls).To(HaveLen(1))
+		Expect(meta.IsStatusConditionTrue(active.Conditions, operations.ReadyType)).To(BeTrue())
+		Expect(active.ReconciliationStatus.Message).To(Equal("ServiceKey activated in OpenKCM."))
+		Expect(active.ReconciliationStatus.InternalKeyID).To(Equal(testKeyID))
+		Expect(active.CryptoState.LastRotatedAt).NotTo(BeNil())
+	})
+
 	It("keeps the key pre-active while it should be suspended", func() {
 		// given
 		newServiceKeyTenant(true)
@@ -343,7 +374,7 @@ var _ = Describe("ServiceKeyReconciler", func() {
 		Expect(backend.createKeyCalls).To(HaveLen(2))
 	})
 
-	It("waits while its domain key is not active", func() {
+	It("registers under a domain key that is not active and activates once it is", func() {
 		// given
 		newServiceKeyTenant(true)
 		newServiceKeyParent(shared.LifecyclePreActive)
@@ -353,10 +384,23 @@ var _ = Describe("ServiceKeyReconciler", func() {
 		drive(reconciler, serviceKey, 3)
 
 		// then
-		Expect(backend.createKeyCalls).To(BeEmpty())
+		Expect(backend.createKeyCalls).To(HaveLen(1))
+		Expect(backend.activateKeyCalls).To(BeEmpty())
 		ready := meta.FindStatusCondition(reloadServiceKey().Status.Conditions, operations.ReadyType)
 		Expect(ready).NotTo(BeNil())
 		Expect(ready.Reason).To(Equal("DomainKeyNotActive"))
+
+		// when
+		parent := &operationsv1alpha1.DomainKey{}
+		parentKey := client.ObjectKey{Namespace: serviceKeyNamespace, Name: serviceKeyParentName}
+		Expect(k8sClient.Get(ctx, parentKey, parent)).To(Succeed())
+		parent.Status.CryptoState.LifecycleState = shared.LifecycleActive
+		Expect(k8sClient.Status().Update(ctx, parent)).To(Succeed())
+		drive(reconciler, serviceKey, 2)
+
+		// then
+		Expect(backend.activateKeyCalls).To(ConsistOf(testKeyID))
+		Expect(reloadServiceKey().Status.CryptoState.LifecycleState).To(Equal(shared.LifecycleActive))
 	})
 
 	It("waits for a missing domain key and does not create it", func() {
@@ -375,6 +419,28 @@ var _ = Describe("ServiceKeyReconciler", func() {
 		Expect(reloaded.Spec.DomainKeyRef).To(Equal(serviceKeyParentName))
 		ready := meta.FindStatusCondition(reloaded.Status.Conditions, operations.ReadyType)
 		Expect(ready.Reason).To(Equal("DomainKeyNotFound"))
+	})
+
+	It("returns the error when the waiting status cannot be saved", func() {
+		// given
+		newServiceKeyTenant(true)
+		newServiceKeyParent(shared.LifecyclePreActive)
+		serviceKey := newServiceKey()
+		drive(reconciler, serviceKey, 2)
+		errStatus := errors.New("status write failed")
+		reconciler.Manager = newInterceptedTestManager(interceptor.Funcs{
+			SubResourceUpdate: func(
+				context.Context, client.Client, string, client.Object, ...client.SubResourceUpdateOption,
+			) error {
+				return errStatus
+			},
+		})
+
+		// when
+		_, err := reconciler.Reconcile(ctx, requestFor(serviceKey))
+
+		// then
+		Expect(err).To(MatchError(errStatus))
 	})
 
 	It("waits for the tenant to be registered", func() {

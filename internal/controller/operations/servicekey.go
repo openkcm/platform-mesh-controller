@@ -61,7 +61,7 @@ type ServiceKeyReconciler struct {
 // +kubebuilder:rbac:groups=operations.openkcm.io,resources=servicekeys,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=operations.openkcm.io,resources=servicekeys/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=operations.openkcm.io,resources=servicekeys/finalizers,verbs=update
-// +kubebuilder:rbac:groups=operations.openkcm.io,resources=domainkeys,verbs=get;list
+// +kubebuilder:rbac:groups=operations.openkcm.io,resources=domainkeys,verbs=get;list;watch
 // +kubebuilder:rbac:groups=operations.openkcm.io,resources=tenants,verbs=get
 
 // Reconcile handles ServiceKey create/update/delete events from KCP workspaces.
@@ -112,22 +112,15 @@ func (r *ServiceKeyReconciler) Reconcile(ctx context.Context, req mcreconcile.Re
 		return ctrl.Result{}, nil
 	}
 
-	// If we already have an existing ServiceKey (PreActive or Active), allow
-	// the lifecycle reconcile path even when the parent DomainKey is not
-	// Active - a suspended parent should still let us suspend this SK.
-	if domainKeyState != shared.LifecycleActive && (sk.Status.CryptoState == nil || sk.Status.CryptoState.ID == "") {
-		logger.Info("DomainKey not yet active, requeuing", "domainKey", dk.Name)
-		r.setFailedCondition(ctx, cl, sk, "DomainKeyNotActive",
-			fmt.Sprintf("DomainKey %q is not yet active", dk.Name))
-		return ctrl.Result{RequeueAfter: pollInterval}, nil
-	}
-
-	// Step 1: new ServiceKey - register tenant + create L3 key.
-	if sk.Status.CryptoState == nil || sk.Status.CryptoState.ID == "" {
+	if !hasKeyID(sk.Status.CryptoState) {
+		if !hasKeyID(dk.Status.CryptoState) {
+			return ctrl.Result{}, r.setPendingCondition(ctx, cl, sk, reasonDomainKeyNotActive,
+				fmt.Sprintf("Waiting for DomainKey %q to be registered in the backend", dk.Name))
+		}
 		return r.createServiceKey(ctx, cl, sk, dk)
 	}
 
-	// Step 2: key exists - drive to Active. Lifecycle is owned by OpenKCM;
+	// The key exists - drive it to Active. Lifecycle is owned by OpenKCM;
 	// reflect whatever the backend reports and trigger activation while
 	// the state is PreActive.
 	keyID := sk.Status.CryptoState.ID
@@ -135,7 +128,13 @@ func (r *ServiceKeyReconciler) Reconcile(ctx context.Context, req mcreconcile.Re
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	if keyResp.ProcessingState != processingStateReady {
+	switch keyResp.ProcessingState {
+	case processingStateReady:
+	case processingStateFailed:
+		r.setFailedCondition(ctx, cl, sk, reasonKeyProcessingFailed,
+			"The backend failed to process the ServiceKey; see its log.")
+		return ctrl.Result{RequeueAfter: pollInterval}, nil
+	default:
 		return ctrl.Result{RequeueAfter: pollInterval}, nil
 	}
 
@@ -143,25 +142,29 @@ func (r *ServiceKeyReconciler) Reconcile(ctx context.Context, req mcreconcile.Re
 		sk.Status.CryptoState.LifecycleState = shared.LifecycleState(keyResp.LifecycleState)
 	}
 
+	if waitsForParent(sk.Status.CryptoState.LifecycleState, sk.Spec.Lifecycle, domainKeyState) {
+		return ctrl.Result{}, r.setPendingCondition(ctx, cl, sk, reasonDomainKeyNotActive,
+			fmt.Sprintf("Registered in the backend; activated once DomainKey %q is Active", dk.Name))
+	}
+
+	version := keyResp.Version
 	if sk.Status.CryptoState.LifecycleState == shared.LifecyclePreActive && desired == shared.LifecycleActive {
 		activateResp, err := r.APIClient.ActivateKey(ctx, keyID)
 		if err != nil {
 			return ctrl.Result{}, err
 		}
-		logger.Info("ServiceKey activated in OpenKCM", "keyID", keyID, "version", activateResp.Version)
-		now := metav1.Now()
-		sk.Status.CryptoState.LifecycleState = shared.LifecycleState(activateResp.LifecycleState)
-		sk.Status.CryptoState.Version = activateResp.Version
-		sk.Status.CryptoState.LastRotatedAt = &now
-		sk.Status.OperationID = keyID
-		sk.Status.ReconciliationStatus = &shared.ReconciliationStatus{
-			Success:            true,
-			Message:            "ServiceKey activated in OpenKCM.",
-			InternalKeyID:      keyID,
-			LastTransitionTime: &now,
+		if !activationDone(activateResp) {
+			return ctrl.Result{RequeueAfter: pollInterval}, r.setPendingCondition(ctx, cl, sk, reasonActivating,
+				"Activation requested; waiting for the backend to generate the key material and store it.")
 		}
+		sk.Status.CryptoState.LifecycleState = shared.LifecycleState(activateResp.LifecycleState)
+		version = activateResp.Version
 	}
 	if sk.Status.CryptoState.LifecycleState == shared.LifecycleActive {
+		if serviceKeyState == shared.LifecyclePreActive {
+			logger.Info("ServiceKey activated in OpenKCM", "keyID", keyID, "version", version)
+			recordServiceKeyActivation(sk, version)
+		}
 		r.setReady(sk, reasonKeyMaterialBound, "ServiceKey is at lifecycle "+string(sk.Status.CryptoState.LifecycleState))
 	}
 
@@ -196,6 +199,20 @@ func (r *ServiceKeyReconciler) Reconcile(ctx context.Context, req mcreconcile.Re
 		return ctrl.Result{}, err
 	}
 	return ctrl.Result{}, nil
+}
+
+func recordServiceKeyActivation(sk *operationsv1alpha1.ServiceKey, version int32) {
+	now := metav1.Now()
+	keyID := sk.Status.CryptoState.ID
+	sk.Status.CryptoState.Version = version
+	sk.Status.CryptoState.LastRotatedAt = &now
+	sk.Status.OperationID = keyID
+	sk.Status.ReconciliationStatus = &shared.ReconciliationStatus{
+		Success:            true,
+		Message:            "ServiceKey activated in OpenKCM.",
+		InternalKeyID:      keyID,
+		LastTransitionTime: &now,
+	}
 }
 
 func (r *ServiceKeyReconciler) createServiceKey(ctx context.Context, cl client.Client, sk *operationsv1alpha1.ServiceKey, dk *operationsv1alpha1.DomainKey) (ctrl.Result, error) {
@@ -388,6 +405,8 @@ func (r *ServiceKeyReconciler) SetupWithManager(mgr mcmanager.Manager) error {
 	return mcbuilder.ControllerManagedBy(mgr).
 		Named("operations-servicekey").
 		For(&operationsv1alpha1.ServiceKey{}).
+		Watches(&operationsv1alpha1.DomainKey{}, enqueueChildren(serviceKeysUnder),
+			mcbuilder.WithPredicates(parentStateChanged)).
 		Complete(r)
 }
 
@@ -397,6 +416,37 @@ func (r *ServiceKeyReconciler) clusterClient(ctx context.Context, clusterName mu
 		return nil, err
 	}
 	return cluster.GetClient(), nil
+}
+
+func (r *ServiceKeyReconciler) setPendingCondition(
+	ctx context.Context, cl client.Client, sk *operationsv1alpha1.ServiceKey, reason, message string,
+) error {
+	changed := meta.SetStatusCondition(&sk.Status.Conditions, metav1.Condition{
+		Type:               readyType,
+		Status:             metav1.ConditionFalse,
+		Reason:             reason,
+		Message:            message,
+		ObservedGeneration: sk.Generation,
+	})
+	if sk.Status.ReconciliationStatus == nil || !sk.Status.ReconciliationStatus.Success ||
+		sk.Status.ReconciliationStatus.Message != message {
+		now := metav1.Now()
+		sk.Status.ReconciliationStatus = &shared.ReconciliationStatus{
+			Success:            true,
+			Message:            message,
+			InternalKeyID:      backendKeyID(sk.Status.CryptoState),
+			LastTransitionTime: &now,
+		}
+		changed = true
+	}
+	if sk.Status.ObservedGeneration != sk.Generation {
+		sk.Status.ObservedGeneration = sk.Generation
+		changed = true
+	}
+	if !changed {
+		return nil
+	}
+	return cl.Status().Update(ctx, sk)
 }
 
 func (r *ServiceKeyReconciler) setFailedCondition(ctx context.Context, cl client.Client, sk *operationsv1alpha1.ServiceKey, reason, message string) {
