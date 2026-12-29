@@ -303,6 +303,22 @@ var _ = Describe("DataEncryptionKeyReconciler", func() {
 		Expect(ready.Reason).To(Equal("LifecycleTransitionFailed"))
 	})
 
+	It("waits for a missing service key and does not create it", func() {
+		// given
+		newDataEncryptionKeyReconciliationTenant(true)
+		dataEncryptionKey := newDataEncryptionKeyForReconciliation()
+
+		// when
+		drive(reconciler, dataEncryptionKey, 2)
+
+		// then
+		serviceKeys := &operationsv1alpha1.ServiceKeyList{}
+		Expect(k8sClient.List(ctx, serviceKeys, client.InNamespace(dataEncryptionKeyReconciliationNamespace))).To(Succeed())
+		Expect(serviceKeys.Items).To(BeEmpty())
+		ready := meta.FindStatusCondition(reloadDataEncryptionKey(dataEncryptionKey).Status.Conditions, operations.ReadyType)
+		Expect(ready.Reason).To(Equal("ServiceKeyNotFound"))
+	})
+
 	It("drops the finalizer once the backend has deleted the key", func() {
 		// given
 		newDataEncryptionKeyReconciliationTenant(true)

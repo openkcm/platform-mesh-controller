@@ -43,7 +43,6 @@ import (
 const (
 	domainKeyFinalizer = "operations.openkcm.io/domainkey-cleanup"
 	pollInterval       = 5 * time.Second
-	domainKeyTypeTeam  = "Team"
 	domainKeyKind      = "L2"
 	reasonUnconfigured = "Unconfigured"
 )

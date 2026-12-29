@@ -61,7 +61,7 @@ type ServiceKeyReconciler struct {
 // +kubebuilder:rbac:groups=operations.openkcm.io,resources=servicekeys,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=operations.openkcm.io,resources=servicekeys/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=operations.openkcm.io,resources=servicekeys/finalizers,verbs=update
-// +kubebuilder:rbac:groups=operations.openkcm.io,resources=domainkeys,verbs=get;list;create
+// +kubebuilder:rbac:groups=operations.openkcm.io,resources=domainkeys,verbs=get;list
 // +kubebuilder:rbac:groups=operations.openkcm.io,resources=tenants,verbs=get
 
 // Reconcile handles ServiceKey create/update/delete events from KCP workspaces.
@@ -87,10 +87,6 @@ func (r *ServiceKeyReconciler) Reconcile(ctx context.Context, req mcreconcile.Re
 			return ctrl.Result{}, err
 		}
 		return ctrl.Result{}, nil
-	}
-
-	if handled, err := r.ensureParentDomainKeyLink(ctx, cl, sk); handled {
-		return ctrl.Result{}, err
 	}
 
 	// Fetched up-front because the child≤parent invariant clamps the
@@ -317,32 +313,6 @@ func servesBefore(a, b *operationsv1alpha1.ServiceKey) bool {
 		return a.CreationTimestamp.Before(&b.CreationTimestamp)
 	}
 	return a.Name < b.Name
-}
-
-func (r *ServiceKeyReconciler) ensureParentDomainKeyLink(
-	ctx context.Context,
-	cl client.Client,
-	sk *operationsv1alpha1.ServiceKey,
-) (bool, error) {
-	// A named DomainKey that is missing may still be on its way, so the ref is never rewritten.
-	if sk.Spec.DomainKeyRef != "" {
-		return false, nil
-	}
-	account, err := resolveAccount(ctx, cl, r.AccountNamespace)
-	if err != nil {
-		r.setFailedCondition(ctx, cl, sk, "TenantResolutionFailed", err.Error())
-		return true, err
-	}
-	domainKeyName, err := ensureParentDomainKey(ctx, cl, sk.Namespace, account.Name)
-	if err != nil {
-		r.setFailedCondition(ctx, cl, sk, "DomainKeyCreateFailed", err.Error())
-		return true, err
-	}
-	sk.Spec.DomainKeyRef = domainKeyName
-	if err := cl.Update(ctx, sk); err != nil {
-		return true, err
-	}
-	return true, nil
 }
 
 // parentDomainKey resolves the DomainKey in the ServiceKey's namespace or, for a System

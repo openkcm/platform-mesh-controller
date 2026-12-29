@@ -119,6 +119,19 @@ func reloadServiceKey() *operationsv1alpha1.ServiceKey {
 	return serviceKey
 }
 
+func drop(obj client.Object) {
+	GinkgoHelper()
+	if obj.GetFinalizers() != nil {
+		obj.SetFinalizers(nil)
+		Expect(client.IgnoreNotFound(
+			k8sClient.Update(ctx, obj),
+		)).To(Succeed())
+	}
+	Expect(client.IgnoreNotFound(
+		k8sClient.Delete(ctx, obj),
+	)).To(Succeed())
+}
+
 func cleanupServiceKeyNamespace() {
 	GinkgoHelper()
 	serviceKeys := &operationsv1alpha1.ServiceKeyList{}
@@ -344,6 +357,24 @@ var _ = Describe("ServiceKeyReconciler", func() {
 		ready := meta.FindStatusCondition(reloadServiceKey().Status.Conditions, operations.ReadyType)
 		Expect(ready).NotTo(BeNil())
 		Expect(ready.Reason).To(Equal("DomainKeyNotActive"))
+	})
+
+	It("waits for a missing domain key and does not create it", func() {
+		// given
+		newServiceKeyTenant(true)
+		serviceKey := newServiceKey()
+
+		// when
+		drive(reconciler, serviceKey, 2)
+
+		// then
+		domainKeys := &operationsv1alpha1.DomainKeyList{}
+		Expect(k8sClient.List(ctx, domainKeys, client.InNamespace(serviceKeyNamespace))).To(Succeed())
+		Expect(domainKeys.Items).To(BeEmpty())
+		reloaded := reloadServiceKey()
+		Expect(reloaded.Spec.DomainKeyRef).To(Equal(serviceKeyParentName))
+		ready := meta.FindStatusCondition(reloaded.Status.Conditions, operations.ReadyType)
+		Expect(ready.Reason).To(Equal("DomainKeyNotFound"))
 	})
 
 	It("waits for the tenant to be registered", func() {
