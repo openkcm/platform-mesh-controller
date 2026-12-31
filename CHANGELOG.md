@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.20.0 (2026-12-31)
+
+## What's Changed
+* feat: activate domain keys on request and stop creating missing parents by @ykld-work in https://github.com/openkcm/platform-mesh-controller/pull/89
+
+
+**Full Changelog**: https://github.com/openkcm/platform-mesh-controller/compare/v0.19.0...v0.20.0
+
 ## 0.19.0 (2026-12-18)
 
 ## What's Changed
