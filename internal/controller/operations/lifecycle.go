@@ -17,6 +17,33 @@ import (
 	"github.com/openkcm/platform-mesh-controller/internal/openkcmapi"
 )
 
+const (
+	reasonKeyProcessingFailed = "KeyProcessingFailed"
+	reasonDomainKeyNotActive  = "DomainKeyNotActive"
+	reasonServiceKeyNotActive = "ServiceKeyNotActive"
+)
+
+func backendKeyID(state *shared.CryptoState) string {
+	if state == nil {
+		return ""
+	}
+	return state.ID
+}
+
+func hasKeyID(state *shared.CryptoState) bool {
+	return backendKeyID(state) != ""
+}
+
+func waitsForParent(current shared.LifecycleState, spec shared.DesiredLifecycle, parent shared.LifecycleState) bool {
+	return current == shared.LifecyclePreActive && spec != shared.DesiredLifecycleSuspended &&
+		parent != shared.LifecycleActive
+}
+
+func activationDone(resp *openkcmapi.ActivateKeyResponse) bool {
+	return resp.LifecycleState == string(shared.LifecycleActive) &&
+		(resp.ProcessingState == "" || resp.ProcessingState == processingStateReady)
+}
+
 // desiredLifecycleState converts the user-facing spec.lifecycle field to the
 // expected status.cryptoState.lifecycleState. An empty / unspecified
 // spec.lifecycle defaults to Active.

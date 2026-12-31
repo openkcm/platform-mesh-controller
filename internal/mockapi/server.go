@@ -525,8 +525,9 @@ func (s *store) createKey(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "invalid_parent_kind", "parent key must be L2")
 			return
 		}
-		if parent.LifecycleState != lifecycleActive {
-			writeError(w, http.StatusConflict, "parent_not_active", "parent L2 key is not Active")
+		if blocksChildren(parent.LifecycleState) {
+			writeError(w, http.StatusConflict, "parent_not_usable",
+				fmt.Sprintf("parent L2 key %q is %s", req.ParentID, parent.LifecycleState))
 			return
 		}
 	} else {
@@ -811,8 +812,9 @@ func (s *store) createDEK(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "tenant_mismatch", "service key belongs to a different tenant")
 		return
 	}
-	if parent.LifecycleState != lifecycleActive {
-		writeError(w, http.StatusConflict, "parent_not_active", "parent ServiceKey is not Active")
+	if blocksChildren(parent.LifecycleState) {
+		writeError(w, http.StatusConflict, "parent_not_usable",
+			fmt.Sprintf("parent ServiceKey %q is %s", req.ServiceKeyID, parent.LifecycleState))
 		return
 	}
 

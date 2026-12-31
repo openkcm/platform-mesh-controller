@@ -37,6 +37,7 @@ const (
 // DomainKey establishes the hierarchical link from a Tenant down to the
 // upstream KMS via a polymorphic primaryRootKeyRef pointing at an L1
 // root-key kind (AWS/Azure/OpenBao/GCP/Vault/HSM).
+// +kubebuilder:validation:XValidation:rule="!has(oldSelf.activate) || !oldSelf.activate || (has(self.activate) && self.activate)",message="activate cannot be undone"
 type DomainKeySpec struct {
 	// Type categorises the DomainKey scope.
 	// +kubebuilder:validation:Enum=Team;BusinessUnit
@@ -69,6 +70,12 @@ type DomainKeySpec struct {
 	// for multi-root scenarios (multi-cloud / multi-region / multi-AZ).
 	// +optional
 	FallbackRootKeyRefs []shared.TypedReference `json:"fallbackRootKeyRefs,omitempty"`
+
+	// Activate requests the activation of the DomainKey once its root key is
+	// linked: its L1 and L2, and then every ServiceKey and DataEncryptionKey
+	// under it. Activation cannot be undone.
+	// +optional
+	Activate bool `json:"activate,omitempty"`
 
 	// Lifecycle is the user-desired key lifecycle. Defaults to Active.
 	// +optional

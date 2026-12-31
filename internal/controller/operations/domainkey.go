@@ -43,7 +43,6 @@ import (
 const (
 	domainKeyFinalizer = "operations.openkcm.io/domainkey-cleanup"
 	pollInterval       = 5 * time.Second
-	domainKeyTypeTeam  = "Team"
 	domainKeyKind      = "L2"
 	reasonUnconfigured = "Unconfigured"
 )
@@ -327,25 +326,8 @@ func (r *DomainKeyReconciler) activatePreActiveDomainKey(
 		logger.Info("The backend reports the L2 active and its processing complete: its key material is generated, " +
 			"sealed through the root key provider and stored")
 	} else {
-		l1Active, l1Ready := false, false
-		if dk.Status.L1KeyID != "" {
-			l1, err := r.L1Keys.GetRootKey(ctx, dk.Status.L1KeyID)
-			if err != nil {
-				return ctrl.Result{}, true, err
-			}
-			l1Active = l1.LifecycleState == string(shared.LifecycleActive)
-			l1Ready = l1.ProcessingState == processingStateReady
-		}
-		if !l1Active || !l1Ready {
-			if recordedLink(dk) != nil {
-				logger.Info("The root key is linked; waiting for the L1 activation before activating the L2")
-				r.setPendingCondition(ctx, cl, dk, reasonAwaitingRootKeyActivation,
-					"The root key is linked; waiting for the backend to activate the L1.")
-				return ctrl.Result{RequeueAfter: pollInterval}, true, nil
-			}
-			r.setFailedCondition(ctx, cl, dk, reasonUnconfigured,
-				"The DomainKey has no root key provider yet; link a Root Key to activate it.")
-			return ctrl.Result{}, true, nil
+		if result, done, err := r.activateL1(ctx, cl, dk); err != nil || done {
+			return result, true, err
 		}
 
 		logger.Info("The L1 is active; asking the backend to activate the L2 (an asynchronous job that generates " +
@@ -360,10 +342,9 @@ func (r *DomainKeyReconciler) activatePreActiveDomainKey(
 		if state != shared.LifecycleActive || stillProcessing {
 			logger.Info("The backend accepted the L2 activation job",
 				"lifecycle", activateResp.LifecycleState, "processing", activateResp.ProcessingState)
-			r.setPendingCondition(ctx, cl, dk, reasonActivating,
+			return ctrl.Result{RequeueAfter: pollInterval}, true, r.setPendingCondition(ctx, cl, dk, reasonActivating,
 				"Activation requested; waiting for the backend to generate the key material, "+
 					"seal it with the root key provider and store it.")
-			return ctrl.Result{RequeueAfter: pollInterval}, true, nil
 		}
 	}
 
@@ -398,9 +379,52 @@ func (r *DomainKeyReconciler) activatePreActiveDomainKey(
 	return ctrl.Result{}, false, nil
 }
 
+func (r *DomainKeyReconciler) activateL1(
+	ctx context.Context, cl client.Client, dk *operationsv1alpha1.DomainKey,
+) (ctrl.Result, bool, error) {
+	linker, canLink := r.L1Keys.(l1ProviderBackend)
+	linked := canLink && recordedLink(dk) != nil
+	unconfigured := func() (ctrl.Result, bool, error) {
+		r.setFailedCondition(ctx, cl, dk, reasonUnconfigured,
+			"The DomainKey has no root key provider yet; link a Root Key to activate it.")
+		return ctrl.Result{}, true, nil
+	}
+	if !dk.Spec.Activate {
+		if !linked {
+			return unconfigured()
+		}
+		return ctrl.Result{}, true, r.setPendingCondition(ctx, cl, dk, reasonAwaitingActivation,
+			"The root key is linked; activate the DomainKey to start using it.")
+	}
+	if dk.Status.L1KeyID == "" {
+		return unconfigured()
+	}
+
+	l1, err := r.L1Keys.GetRootKey(ctx, dk.Status.L1KeyID)
+	if err != nil {
+		return ctrl.Result{}, true, err
+	}
+	l1Ready := l1.ProcessingState == processingStateReady
+	if l1Ready && l1.LifecycleState == string(shared.LifecycleActive) {
+		return ctrl.Result{}, false, nil
+	}
+	if !linked {
+		return unconfigured()
+	}
+	if l1Ready && l1.LifecycleState == string(shared.LifecyclePreActive) {
+		log.FromContext(ctx).Info("Activation requested; asking the backend to activate the L1 (an asynchronous job)",
+			"l1KeyID", dk.Status.L1KeyID)
+		if _, err := linker.ActivateKey(ctx, dk.Status.L1KeyID); err != nil {
+			return ctrl.Result{}, true, err
+		}
+	}
+	return ctrl.Result{RequeueAfter: pollInterval}, true, r.setPendingCondition(ctx, cl, dk,
+		reasonAwaitingRootKeyActivation, "Activation requested; waiting for the backend to activate the L1.")
+}
+
 func (r *DomainKeyReconciler) setPendingCondition(
 	ctx context.Context, cl client.Client, dk *operationsv1alpha1.DomainKey, reason, message string,
-) {
+) error {
 	changed := meta.SetStatusCondition(&dk.Status.Conditions, metav1.Condition{
 		Type:               readyType,
 		Status:             metav1.ConditionFalse,
@@ -423,9 +447,10 @@ func (r *DomainKeyReconciler) setPendingCondition(
 		dk.Status.ObservedGeneration = dk.Generation
 		changed = true
 	}
-	if changed {
-		_ = cl.Status().Update(ctx, dk)
+	if !changed {
+		return nil
 	}
+	return cl.Status().Update(ctx, dk)
 }
 
 type rootKeyPendingError struct {
